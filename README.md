@@ -12,7 +12,7 @@
   <img alt="Java 8" src="https://img.shields.io/badge/Java-8-ED8B00?style=flat-square">
   <img alt="320 × 360" src="https://img.shields.io/badge/UI-320%20%C3%97%20360-FF6B4A?style=flat-square">
   <img alt="APK ~2.6 MB" src="https://img.shields.io/badge/APK-~2.6%20MB-FF6B4A?style=flat-square">
-  <img alt="Version v0.5.4" src="https://img.shields.io/badge/version-v0.5.4-FF6B4A?style=flat-square">
+  <img alt="Version v0.5.5" src="https://img.shields.io/badge/version-v0.5.5-FF6B4A?style=flat-square">
   <img alt="Personal beta" src="https://img.shields.io/badge/status-personal%20beta-6B7280?style=flat-square">
 </p>
 
@@ -27,20 +27,20 @@
 **WristTube** is a lightweight, full-screen YouTube client for **Android smartwatches**. It is built to run on **Android 8.1 (API 27) and newer** without Google Mobile Services — including older watches that official YouTube no longer supports. The UI is drawn on a 320×360 virtual Canvas and scaled to the watch's display, and the app is pure Java: no AndroidX, no Compose, no GMS. The result is a ~2.6 MB APK designed to feel at home on a tiny wrist screen.
 
 > [!NOTE]
-> **Status — personal beta, v0.5.4.** Built for Android 8.1+ smartwatches; developed and tested on a 小天才 Z8 (armeabi-v7a, 320×360). This is a hobby project, not an official YouTube client.
+> **Status — personal beta, v0.5.5.** Built for Android 8.1+ smartwatches; developed and tested on a 小天才 Z8 (armeabi-v7a, 320×360). This is a hobby project, not an official YouTube client.
 
 > [!IMPORTANT]
 > **The OAuth client secret stays on the server.** Google sign-in in the public build works through a small OAuth proxy (Google Apps Script) that performs the device-code and refresh-token exchanges. The client secret is held only in that private backend; the APK and this repository contain no Google OAuth credential. The app's proxy URL + shared app key are in `oauth_proxy.json`; that shared key is a public app identifier, not a confidential secret.
 
-**New in v0.5.4:** video cards no longer flash an unrelated stock photo while their real YouTube cover is downloading. Until the actual thumbnail is ready, they show a neutral placeholder image; the real cover replaces it as soon as it arrives.
+**New in v0.5.5:** performance and stability pass. Thumbnails are now cached in memory **and on disk** (24 MB cap), so previously loaded covers appear quickly on later launches; failed thumbnails retry after a cooldown instead of staying broken for the whole session; home recommendations and search use shared deadlines instead of waiting on every Invidious instance in turn; and HTTP connections / delayed callbacks are cleaned up reliably.
 
 ### Download
 
 [**Download the latest APK from GitHub Releases →**](https://github.com/byliew07/WristTube/releases/latest)
 
-- `WristTube-v0.5.4.apk` — ~2.6 MB, debug-signed, minSdk 27 (Android 8.1), no GMS required.
+- `WristTube-v0.5.5.apk` — ~2.6 MB, debug-signed, minSdk 27 (Android 8.1), no GMS required.
 - Google sign-in works out of the box through the WristTube OAuth proxy. **Note:** the OAuth app is in Production but not yet Google-verified; the consent screen may show an “unverified app” warning, and the lifetime user cap is 100 until verification is complete.
-- Install with ADB: `adb install -r WristTube-v0.5.4.apk`. Sign-in is optional — browsing, search, recommendations and playback work without an account.
+- Install with ADB: `adb install -r WristTube-v0.5.5.apk`. Sign-in is optional — browsing, search, recommendations and playback work without an account.
 
 ### At a glance
 
@@ -51,7 +51,7 @@
 | **Tested on** | 小天才 Z8 · Android 8.1 · 320×360 |
 | **UI** | 100% custom Canvas drawing · dark theme · coral accent |
 | **Stack** | Java 8 · Android framework only · no AndroidX / Compose / GMS |
-| **Package** | `com.wristtube.app` · v0.5.4 (versionCode 19) · debug-signed |
+| **Package** | `com.wristtube.app` · v0.5.5 (versionCode 20) · debug-signed |
 | **Google sign-in** | Device-code OAuth via an Apps Script proxy · client secret server-side |
 | **Build** | Python orchestrator → `aapt2` + `javac` + `d8` + `apksigner` |
 
@@ -63,6 +63,7 @@
 - 🧭 **Details that swipe like pages** — Channel, Comments and Up Next live in a custom pager with 1:1 finger tracking, peeking neighbour pages, rubber-band edges and a 220 ms settle. The watch's system `SwipeDismissLayout` is disabled reflectively so horizontal drags belong to the app.
 - ▶️ **Video playback that copes with real life** — 360p progressive streams, resume positions, auto-play, ±10 s seeking, draggable progress, a buffering spinner, direct-stream probing, and automatic fallback to a local Invidious proxy when a `googlevideo` URL is rejected.
 - 🖼️ **Honest thumbnails** — while a video's real cover is still downloading, cards show a neutral image placeholder instead of an unrelated stock photo. The correct thumbnail replaces it as soon as it arrives.
+- ⚡ **Cached covers, bounded waits** — memory + disk thumbnail cache (24 MB cap); a failed thumbnail is retried after 60 s; search has a 22 s total budget and each home recommendation seed has a 9 s budget, so a dead Invidious instance can no longer stall the app for a minute.
 - 🎧 **Listening mode** — a dedicated audio page with an expandable cover, a ring progress indicator, a queue with previous/next history, and a foreground-service background mode that keeps audio playing when you press Home or turn the screen off.
 - 📱 **Channel page made for thumbs** — v0.5.2 turns the channel tab into a vertically scrollable page: a 108 px avatar, 19 px channel name, and four 60 px-tall action capsules with generous spacing.
 - 🗂️ **A compact library** — search, subscriptions, history, local watch later, and liked videos all use the same big-cover card language. History tracks progress so you can continue where you stopped.
@@ -134,7 +135,7 @@ flowchart LR
    `setup_env.py` downloads a JDK 17 and Android command-line tools, accepts SDK licenses, and installs Platform 34 and Build-Tools 34.0.0 under `build-env/`. `build_apk.py` compiles resources and Java, dexes, aligns, signs with a local debug key, and writes:
 
    ```text
-   build-env\out\WristTube-v0.5.4-debug.apk
+   build-env\out\WristTube-v0.5.5-debug.apk
    ```
 
    The build works without any OAuth config (browsing and playback still work). With the checked-in `oauth_proxy.json`, a source build has Google sign-in via the public proxy; with your own `oauth_client.json`, it uses direct OAuth instead.
@@ -142,7 +143,7 @@ flowchart LR
 3. **Install on the watch over ADB.**
 
    ```powershell
-   adb install -r build-env\out\WristTube-v0.5.4-debug.apk
+   adb install -r build-env\out\WristTube-v0.5.5-debug.apk
    adb shell am start -n com.wristtube.app/.MainActivity
    ```
 
@@ -151,7 +152,7 @@ flowchart LR
 ### Privacy and security
 
 - **Scope:** only `https://www.googleapis.com/auth/youtube.readonly`. WristTube never sees your Google password and cannot subscribe, like, comment, upload, or modify your YouTube data.
-- **Local data:** tokens, history, watch-later items, searches and playback positions live in the app's private storage. There is no first-party account system; the only project-run backend is the OAuth proxy described below.
+- **Local data:** tokens, history, watch-later items, searches and playback positions live in the app's private storage. Thumbnails are cached under the app's private cache directory (up to 24 MB) to speed up later launches. There is no first-party account system; the only project-run backend is the OAuth proxy described below.
 - **OAuth proxy:** the Google Apps Script relay receives the device code, refresh token and a shared app key, performs the exchanges with Google using the server-side client secret, and returns Google's JSON response. It does not log or store tokens and does not receive your YouTube password or browsing history. Tokens transit through Google Apps Script infrastructure on their way to the app.
 - **Network:** metadata and streams are fetched from Google APIs, `googlevideo`/`ytimg` hosts, and public Invidious instances. No analytics SDK, advertising network, or telemetry client is bundled.
 - **Permissions:** `INTERNET`, `ACCESS_NETWORK_STATE`, `WAKE_LOCK`, `FOREGROUND_SERVICE`, and `RECORD_AUDIO`. The microphone permission is requested only when you start voice search; keyboard search works without it. (Voice recognition did not return results on the test watch, so the keyboard is the reliable search path.)
@@ -177,6 +178,7 @@ flowchart LR
 - [x] Scrollable, roomier channel page (v0.5.2, on-device verified)
 - [x] Server-side OAuth proxy so the public APK can sign in without carrying the client secret (v0.5.3)
 - [x] Neutral cover placeholders while real thumbnails load (v0.5.4)
+- [x] Disk thumbnail cache, retryable thumbnail failures, bounded home/search network waits (v0.5.5)
 - [ ] Submit the OAuth app for Google verification (remove the unverified warning and raise the 100-user cap)
 - [ ] Final on-device verification and fresh captures for audio previous/next and background listening
 - [ ] Optional MediaSession / notification playback controls
@@ -200,20 +202,20 @@ flowchart LR
 **腕上放映室（WristTube）** 是一款面向**安卓智能手表**的轻量全屏 YouTube 客户端，兼容 **Android 8.1（API 27）及以上**系统，无需 Google 移动服务（GMS）——让较老的安卓手表也能刷 YouTube。界面基于 320×360 虚拟画布绘制并随手表屏幕尺寸缩放；整个 App 用纯 Java 编写，所有界面都靠自定义 Canvas 绘制：不用 AndroidX、不用 Compose、不依赖 GMS。最终安装包约 **2.6 MB**，希望在小手腕上也能顺手好看。
 
 > [!NOTE]
-> **状态：个人自用 Beta，v0.5.4。** 面向 Android 8.1+ 安卓手表，在一台小天才 Z8（armeabi-v7a、320×360）上开发和测试；这是一个业余项目，不是官方 YouTube 客户端。
+> **状态：个人自用 Beta，v0.5.5。** 面向 Android 8.1+ 安卓手表，在一台小天才 Z8（armeabi-v7a、320×360）上开发和测试；这是一个业余项目，不是官方 YouTube 客户端。
 
 > [!IMPORTANT]
 > **OAuth 客户端密钥只保存在服务端。** 公开版的 Google 登录通过一个小型 OAuth 代理（Google Apps Script）完成设备码和刷新令牌交换；客户端密钥只存在于这个私有后端，APK 和本仓库都不包含 Google OAuth 凭据。App 使用的代理地址 + 共享 app key 位于 `oauth_proxy.json`；共享 key 只是公开的应用标识，不是机密密钥。
 
-**v0.5.4 新变化：** 视频卡片不再在真实 YouTube 封面下载完成前闪出无关图片。封面加载期间显示中性占位图，真实封面到达后立即替换。
+**v0.5.5 新变化：** 性能与稳定性优化。缩略图现在同时缓存在内存和**磁盘**（上限 24MB），下次启动时已加载过的封面可以很快出现；加载失败的封面会在 60 秒后重试，而不是整个进程生命周期都不再尝试；首页推荐和搜索使用总截止时间，不再依次等待每个 Invidious 实例；HTTP 连接和延时回调也会在退出时可靠清理。
 
 ### 下载
 
 [**前往 GitHub Releases 下载最新 APK →**](https://github.com/byliew07/WristTube/releases/latest)
 
-- `WristTube-v0.5.4.apk` — 约 2.6 MB，debug 签名，minSdk 27（Android 8.1），无需 GMS。
+- `WristTube-v0.5.5.apk` — 约 2.6 MB，debug 签名，minSdk 27（Android 8.1），无需 GMS。
 - 下载后可直接通过腕上放映室 OAuth 代理登录 Google。**注意：** OAuth 应用已发布到 Production，但尚未通过 Google 验证；同意屏幕可能出现“未验证应用”提示，验证完成前全生命周期用户上限为 100 人。
-- 通过 ADB 安装：`adb install -r WristTube-v0.5.4.apk`。不登录也能浏览、搜索、看推荐和播放。
+- 通过 ADB 安装：`adb install -r WristTube-v0.5.5.apk`。不登录也能浏览、搜索、看推荐和播放。
 
 ### 一眼看懂
 
@@ -224,7 +226,7 @@ flowchart LR
 | **测试机型** | 小天才 Z8 · Android 8.1 · 320×360 |
 | **界面** | 100% 自定义 Canvas 绘制 · 深色主题 · 珊瑚橙强调色 |
 | **技术栈** | Java 8 · 仅 Android Framework · 无 AndroidX / Compose / GMS |
-| **包名** | `com.wristtube.app` · v0.5.4（versionCode 19）· debug 签名 |
+| **包名** | `com.wristtube.app` · v0.5.5（versionCode 20）· debug 签名 |
 | **Google 登录** | 设备码 OAuth + Apps Script 代理 · 客户端密钥保存在服务端 |
 | **构建** | Python 调度 → `aapt2` + `javac` + `d8` + `apksigner` |
 
@@ -236,6 +238,7 @@ flowchart LR
 - 🧭 **像翻页一样顺手的三页详情**——频道、评论、接下来三页放在自定义 Pager 里：跟手 1:1、相邻页露出、边缘回弹、松手 220ms 吸附。通过反射禁用了手表系统的 `SwipeDismissLayout`，横向滑动完全交给 App。
 - ▶️ **认真处理播放问题**——360p 渐进式 MP4、续播、自动连播、±10 秒、可拖动进度、缓冲转圈、直链探测；`googlevideo` 链接被拒时自动回退到 Invidious 本地代理。
 - 🖼️ **不拿无关图片冒充封面**——真实封面还在下载时，卡片显示中性占位图；真实封面到达后立即替换，不再在标题下方闪出别的视频/图库照片。
+- ⚡ **封面有缓存，等待有上限**——内存 + 磁盘缩略图缓存（上限 24MB）；失败的缩略图 60 秒后重试；搜索总预算 22 秒、首页每个推荐种子 9 秒，单个 Invidious 实例挂掉不会再让 App 卡上一分钟。
 - 🎧 **音频收听模式**——独立的音频页：点封面放大、环形进度、队列上一首/下一首；前台服务负责后台收听，按 Home 或息屏后声音继续。
 - 📱 **为手指重新设计的频道页**——v0.5.2 把频道页改成可上下滚动：108px 大圆头像、19px 频道名、四个 60px 高的大胶囊，间距更充裕。
 - 🗂️ **紧凑的资料库**——搜索、订阅、历史、本机稍后看、喜欢的视频统一使用大封面卡片；历史记录续播进度，下次接着看。
@@ -307,7 +310,7 @@ flowchart LR
    `setup_env.py` 会下载 JDK 17 与 Android 命令行工具，接受 SDK 许可，并在 `build-env/` 下安装 Platform 34 和 Build-Tools 34.0.0。`build_apk.py` 负责资源编译、Java 编译、dex、对齐、用本地 debug 密钥签名，最终输出：
 
    ```text
-   build-env\out\WristTube-v0.5.4-debug.apk
+   build-env\out\WristTube-v0.5.5-debug.apk
    ```
 
    完全没有任何 OAuth 配置也能构建（浏览、播放仍可用）。有仓库自带的 `oauth_proxy.json` 时，源码构建可通过公开代理登录；放入自己的 `oauth_client.json` 后则改为直连 OAuth。
@@ -315,7 +318,7 @@ flowchart LR
 3. **通过 ADB 安装到手表。**
 
    ```powershell
-   adb install -r build-env\out\WristTube-v0.5.4-debug.apk
+   adb install -r build-env\out\WristTube-v0.5.5-debug.apk
    adb shell am start -n com.wristtube.app/.MainActivity
    ```
 
@@ -324,7 +327,7 @@ flowchart LR
 ### 隐私与安全
 
 - **权限范围：** 仅 `https://www.googleapis.com/auth/youtube.readonly`。腕上放映室看不到你的 Google 密码，也不能订阅、点赞、评论、上传或修改你的 YouTube 数据。
-- **本机数据：** 令牌、历史、稍后看、搜索记录和播放位置都保存在 App 私有存储中；没有自建账号系统，唯一的项目自营后端是下述 OAuth 代理。
+- **本机数据：** 令牌、历史、稍后看、搜索记录和播放位置都保存在 App 私有存储中；缩略图会缓存在 App 私有缓存目录（最多 24MB）以加快下次启动。没有自建账号系统，唯一的项目自营后端是下述 OAuth 代理。
 - **OAuth 代理：** Google Apps Script 中转服务接收设备码、refresh token 和共享 app key，使用服务端保存的 client secret 向 Google 换取令牌，并把 Google 的 JSON 响应返回给 App。代理不记录、不存储令牌，也不会收到你的 YouTube 密码或浏览历史；令牌在往返 App 的途中会经过 Google Apps Script 基础设施。
 - **网络：** 元数据和流来自 Google API、`googlevideo`/`ytimg` 主机以及公共 Invidious 实例；未内置统计 SDK、广告网络或遥测客户端。
 - **权限：** `INTERNET`、`ACCESS_NETWORK_STATE`、`WAKE_LOCK`、`FOREGROUND_SERVICE`、`RECORD_AUDIO`。麦克风权限只在你启动语音搜索时申请；键盘搜索不需要它。（测试手表上的系统语音识别没有返回结果，实际可靠的是键盘搜索。）
@@ -350,6 +353,7 @@ flowchart LR
 - [x] 可上下滚动、更宽松的频道页（v0.5.2，真机验证）
 - [x] 服务端 OAuth 代理，让公开 APK 无需携带客户端密钥即可登录（v0.5.3）
 - [x] 真实封面加载前使用中性占位图，不再显示无关图片（v0.5.4）
+- [x] 磁盘缩略图缓存、失败封面重试、首页/搜索网络总超时（v0.5.5）
 - [ ] 提交 Google OAuth 应用验证（去掉未验证提示并提升 100 用户上限）
 - [ ] 音频上一首/下一首和后台收听的最终真机复验与新版截图
 - [ ] 可选的 MediaSession / 通知栏播放控制
