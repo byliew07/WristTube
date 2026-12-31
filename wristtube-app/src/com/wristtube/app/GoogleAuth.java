@@ -36,9 +36,11 @@ import java.util.regex.Pattern;
  * Google OAuth "TVs and Limited Input devices" device-code login and read-only
  * YouTube data access (scope: youtube.readonly).
  *
- * The OAuth client id/secret are read from assets/oauth_client.json. Tokens are
- * kept only in this app's private SharedPreferences and only ever sent to
- * Google endpoints — never to Invidious instances.
+ * The OAuth client id/secret are read from assets/oauth_client.json when it is
+ * present (direct mode). Otherwise the app uses the small OAuth proxy at the
+ * URL in assets/oauth_proxy.json, which keeps the client secret server-side.
+ * Either way, tokens are kept only in this app's private SharedPreferences and
+ * are never sent to Invidious instances.
  */
 public class GoogleAuth {
     private static final String TAG = "WTGoogle";
@@ -53,6 +55,8 @@ public class GoogleAuth {
     private final Prefs prefs;
     private final String clientId;
     private final String clientSecret;
+    private final String proxyUrl;
+    private final String proxyKey;
     private final Object tokenLock = new Object();
 
     public static class DeviceStart {
@@ -94,12 +98,38 @@ public class GoogleAuth {
         } catch (Throwable t) {
             Log.w(TAG, "oauth client config unavailable");
         }
+        String pUrl = "";
+        String pKey = "";
+        try {
+            AssetManager am = app.getAssets();
+            InputStream in = am.open("oauth_proxy.json");
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            byte[] buf = new byte[1024];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            in.close();
+            JSONObject o = new JSONObject(bo.toString("UTF-8"));
+            pUrl = o.optString("proxy_url", "");
+            pKey = o.optString("proxy_key", "");
+        } catch (Throwable t) {
+            Log.w(TAG, "oauth proxy config unavailable");
+        }
         clientId = id;
         clientSecret = secret;
+        proxyUrl = pUrl;
+        proxyKey = pKey;
     }
 
     public boolean isConfigured() {
+        return directConfigured() || proxyConfigured();
+    }
+
+    private boolean directConfigured() {
         return clientId.length() > 0 && clientSecret.length() > 0;
+    }
+
+    private boolean proxyConfigured() {
+        return proxyUrl.length() > 0 && proxyKey.length() > 0;
     }
 
     public boolean isLoggedIn() {
@@ -117,12 +147,18 @@ public class GoogleAuth {
     // ------------------------------------------------------------------ device code flow
     public DeviceStart startDeviceFlow() throws Exception {
         if (!isConfigured()) throw new Exception("登录配置缺失");
-        Map<String, String> p = new HashMap<>();
-        p.put("client_id", clientId);
-        p.put("scope", SCOPE);
-        Resp r = formPost(DEVICE_CODE_URL, p);
-        if (r.code != 200) throw new Exception("无法开始 Google 登录，请稍后重试");
-        JSONObject o = new JSONObject(r.body);
+        JSONObject o;
+        if (directConfigured()) {
+            Map<String, String> p = new HashMap<>();
+            p.put("client_id", clientId);
+            p.put("scope", SCOPE);
+            Resp r = formPost(DEVICE_CODE_URL, p);
+            if (r.code != 200) throw new Exception("无法开始 Google 登录，请稍后重试");
+            o = new JSONObject(r.body);
+        } else {
+            o = proxyPost("start", null, null);
+            if (o.has("error")) throw new Exception("无法开始 Google 登录，请稍后重试");
+        }
         DeviceStart d = new DeviceStart();
         d.deviceCode = o.optString("device_code", "");
         d.userCode = o.optString("user_code", "");
@@ -137,15 +173,24 @@ public class GoogleAuth {
     public PollResult pollDevice(String deviceCode) {
         PollResult out = new PollResult();
         try {
-            Map<String, String> p = new HashMap<>();
-            p.put("client_id", clientId);
-            p.put("client_secret", clientSecret);
-            p.put("device_code", deviceCode);
-            p.put("grant_type", "urn:ietf:params:oauth:grant-type:device_code");
-            Resp r = formPost(TOKEN_URL, p);
-            if (r.code == 200) {
-                JSONObject o = new JSONObject(r.body);
-                String at = o.optString("access_token", "");
+            JSONObject o;
+            if (directConfigured()) {
+                Map<String, String> p = new HashMap<>();
+                p.put("client_id", clientId);
+                p.put("client_secret", clientSecret);
+                p.put("device_code", deviceCode);
+                p.put("grant_type", "urn:ietf:params:oauth:grant-type:device_code");
+                Resp r = formPost(TOKEN_URL, p);
+                try {
+                    o = new JSONObject(r.body);
+                } catch (Exception ignored) {
+                    o = new JSONObject();
+                }
+            } else {
+                o = proxyPost("poll", "device_code", deviceCode);
+            }
+            String at = o.optString("access_token", "");
+            if (at.length() > 0) {
                 String rt = o.optString("refresh_token", "");
                 long exp = System.currentTimeMillis() + o.optLong("expires_in", 3600) * 1000L;
                 synchronized (tokenLock) {
@@ -158,12 +203,7 @@ public class GoogleAuth {
                 out.state = PollResult.SUCCESS;
                 return out;
             }
-            JSONObject o = null;
-            try {
-                o = new JSONObject(r.body);
-            } catch (Exception ignored) {
-            }
-            String err = o != null ? o.optString("error", "") : "";
+            String err = o.optString("error", "");
             if ("authorization_pending".equals(err)) {
                 out.state = PollResult.PENDING;
                 return out;
@@ -175,12 +215,24 @@ public class GoogleAuth {
             }
             if ("access_denied".equals(err)) {
                 out.state = PollResult.ERROR;
-                out.error = "授权被拒绝（请确认该 Google 账号在测试名单中，或应用已发布）";
+                out.error = "授权被拒绝（请确认该 Google 账号可使用此应用）";
                 return out;
             }
             if ("expired_token".equals(err)) {
                 out.state = PollResult.ERROR;
                 out.error = "验证码已过期，请重新获取";
+                return out;
+            }
+            if ("invalid_client_key".equals(err) || "invalid_client".equals(err)
+                    || "unauthorized_client".equals(err)) {
+                out.state = PollResult.ERROR;
+                out.error = "登录服务配置错误，请更新应用或稍后重试";
+                return out;
+            }
+            if ("proxy_error".equals(err) || "proxy_upstream_error".equals(err)
+                    || "proxy_http".equals(err) || "proxy_bad_response".equals(err)) {
+                out.state = PollResult.ERROR;
+                out.error = "登录服务暂时不可用，请稍后重试";
                 return out;
             }
             out.state = PollResult.ERROR;
@@ -198,9 +250,13 @@ public class GoogleAuth {
         prefs.clearGoogleSession();
         try {
             if (refresh.length() > 0) {
-                Map<String, String> p = new HashMap<>();
-                p.put("token", refresh);
-                formPost(REVOKE_URL, p);
+                if (directConfigured()) {
+                    Map<String, String> p = new HashMap<>();
+                    p.put("token", refresh);
+                    formPost(REVOKE_URL, p);
+                } else {
+                    proxyPost("revoke", "refresh_token", refresh);
+                }
             }
         } catch (Throwable ignored) {
         }
@@ -424,15 +480,32 @@ public class GoogleAuth {
             if (tok.length() > 0 && exp > now + 60000L) return tok;
             String refresh = prefs.googleRefresh();
             if (refresh.length() == 0) throw new Exception("请先登录 Google 账号");
-            Map<String, String> p = new HashMap<>();
-            p.put("client_id", clientId);
-            p.put("client_secret", clientSecret);
-            p.put("refresh_token", refresh);
-            p.put("grant_type", "refresh_token");
-            Resp r = formPost(TOKEN_URL, p);
-            if (r.code == 200) {
-                JSONObject o = new JSONObject(r.body);
-                String at = o.optString("access_token", "");
+            JSONObject o;
+            if (directConfigured()) {
+                Map<String, String> p = new HashMap<>();
+                p.put("client_id", clientId);
+                p.put("client_secret", clientSecret);
+                p.put("refresh_token", refresh);
+                p.put("grant_type", "refresh_token");
+                Resp r = formPost(TOKEN_URL, p);
+                try {
+                    o = new JSONObject(r.body);
+                } catch (Exception ignored) {
+                    o = new JSONObject();
+                }
+                if (r.code != 200 && o.length() == 0) {
+                    throw new Exception("登录服务暂时不可用，请稍后重试");
+                }
+            } else {
+                o = proxyPost("refresh", "refresh_token", refresh);
+                String err = o.optString("error", "");
+                if ("proxy_error".equals(err) || "proxy_upstream_error".equals(err)
+                        || "proxy_http".equals(err) || "proxy_bad_response".equals(err)) {
+                    throw new Exception("登录服务暂时不可用，请稍后重试");
+                }
+            }
+            String at = o.optString("access_token", "");
+            if (at.length() > 0) {
                 String rt = o.optString("refresh_token", refresh);
                 long exp2 = now + o.optLong("expires_in", 3600) * 1000L;
                 prefs.saveGoogleTokens(at, rt, exp2);
@@ -485,6 +558,53 @@ public class GoogleAuth {
             }
         }
         throw new Exception("登录已过期，请重新登录");
+    }
+
+    /**
+     * Call the Apps Script OAuth proxy. The proxy returns Google's token JSON
+     * through a 302 redirect; we deliberately do not use fixed-length streaming
+     * so HttpURLConnection can follow the redirect and read the final JSON.
+     */
+    private JSONObject proxyPost(String action, String field, String value) throws Exception {
+        JSONObject req = new JSONObject();
+        req.put("action", action);
+        req.put("key", proxyKey);
+        if (field != null) req.put(field, value == null ? "" : value);
+        byte[] data = req.toString().getBytes("UTF-8");
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(proxyUrl).openConnection();
+            conn.setInstanceFollowRedirects(true);
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(20000);
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            conn.setRequestProperty("Accept", "application/json");
+            OutputStream os = conn.getOutputStream();
+            os.write(data);
+            os.flush();
+            os.close();
+            int code = conn.getResponseCode();
+            String body = readAll(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
+            if (code != 200) {
+                JSONObject err = new JSONObject();
+                err.put("error", "proxy_http");
+                err.put("error_description", "HTTP " + code);
+                return err;
+            }
+            try {
+                return new JSONObject(body);
+            } catch (Exception e) {
+                JSONObject err = new JSONObject();
+                err.put("error", "proxy_bad_response");
+                return err;
+            }
+        } catch (java.net.SocketTimeoutException | java.net.UnknownHostException | java.net.ConnectException e) {
+            throw new Exception("网络不可用，请检查网络后重试");
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     private Resp formPost(String url, Map<String, String> params) throws Exception {

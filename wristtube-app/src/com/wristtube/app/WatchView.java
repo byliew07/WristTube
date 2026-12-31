@@ -1939,7 +1939,7 @@ public class WatchView extends View {
         drawSettingCard(c, 174, 114, "后台收听", prefs.backgroundPlay() ? "开" : "关",
                 "离开应用或息屏后继续播放声音。\n会更耗电。", false);
         drawSettingCard(c, 298, 80, "自动连播", prefs.autoPlay() ? "开" : "关", null, false);
-        drawSettingCard(c, 388, 80, "版本", "0.5.2", null, false);
+        drawSettingCard(c, 388, 80, "版本", "0.5.3", null, false);
         maxScroll = Math.max(0, 388 + 80 - 360 + 16);
         if (scrollY > maxScroll) scrollY = maxScroll;
         c.restore();
