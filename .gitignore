@@ -1,0 +1,21 @@
+# Local secrets — never commit these
+wristtube-app/oauth_client.json
+wristtube-app/assets/oauth_client.json
+
+# Local build toolchain and outputs (run build-env/setup_env.py to recreate)
+build-env/jdk17/
+build-env/android-sdk/
+build-env/.android/
+build-env/out/
+build-env/gen/
+build-env/classes/
+build-env/cmdline-extract/
+build-env/*.zip
+build-env/*.log
+*.keystore
+
+# Editors and OS clutter
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

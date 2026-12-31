@@ -1,0 +1,505 @@
+package com.wristtube.app;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import android.util.Log;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.util.ArrayList;
+import java.util.List;
+
+/** Minimal Invidious API client (public instances; no login). */
+public class Backend {
+    private static final String UA = "Mozilla/5.0 (Linux; Android 8.1; WristTube) AppleWebKit/537.36 Chrome/126 Mobile Safari/537.36";
+    private static final String[] INSTANCES = {
+            "http://inv.violethair.org",
+            "http://invidious.culturegremlin.club",
+            "http://you.dwyu.tw",
+            "http://109.66.233.145",
+            "http://160.236.192.102:3000",
+            "http://71.115.211.25:3067"
+    };
+    /**
+     * Instances ordered for the ?local=true media proxy, not for metadata.
+     * inv.violethair.org is the instance whose proxy stream was verified on the
+     * watch; the fast metadata instance 160.236.192.102 has a much slower local
+     * proxy and may not deliver a stream that the watch's MediaPlayer accepts.
+     */
+    private static final String[] LOCAL_PROXY_INSTANCES = {
+            "http://inv.violethair.org",
+            "http://invidious.culturegremlin.club",
+            "http://you.dwyu.tw",
+            "http://109.66.233.145",
+            "http://160.236.192.102:3000",
+            "http://71.115.211.25:3067"
+    };
+    private static final String[] FALLBACKS = {"city.jpg", "tech.jpg", "space.jpg", "mountain.jpg", "lofi.jpg", "watch.jpg", "coffee.jpg", "food.jpg"};
+    private static volatile String preferred = INSTANCES[0];
+
+    private static List<String> orderedInstances() {
+        List<String> list = new ArrayList<>();
+        list.add(preferred);
+        for (String s : INSTANCES) if (!s.equals(preferred)) list.add(s);
+        return list;
+    }
+
+    private static String httpGet(String urlString, int connectTimeout, int readTimeout) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(urlString);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(connectTimeout);
+            conn.setReadTimeout(readTimeout);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", UA);
+            conn.setRequestProperty("Accept", "application/json,text/plain,*/*");
+            int code = conn.getResponseCode();
+            InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
+            if (is == null) throw new Exception("HTTP " + code);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+            is.close();
+            String body = new String(bos.toByteArray(), "UTF-8");
+            if (code < 200 || code >= 400) throw new Exception("HTTP " + code);
+            return body;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String resolveUrl(String base, String u) {
+        if (u == null) return "";
+        u = u.trim();
+        if (u.length() == 0) return "";
+        if (u.startsWith("http://") || u.startsWith("https://")) return u;
+        if (u.startsWith("//")) return "http:" + u;
+        if (u.startsWith("/")) return base + u;
+        return base + "/" + u;
+    }
+
+    private static boolean isEmojiCode(int cp) {
+        return cp >= 0x1F000
+                || cp == 0x200D || cp == 0xFE0E || cp == 0xFE0F || cp == 0x20E3
+                || (cp >= 0x2300 && cp <= 0x23FF)
+                || (cp >= 0x25A0 && cp <= 0x27BF)
+                || (cp >= 0x2B00 && cp <= 0x2BFF);
+    }
+
+    /** Remove emoji / pictographs that Google Sans Flex cannot draw. */
+    public static String cleanText(String s, boolean singleLine) {
+        if (s == null) return "";
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < s.length(); ) {
+            int cp = s.codePointAt(i);
+            i += Character.charCount(cp);
+            if (isEmojiCode(cp)) continue;
+            if (cp == '\n' || cp == '\r') {
+                if (singleLine) b.append(' ');
+                else b.append('\n');
+                continue;
+            }
+            if (cp == '\t') cp = ' ';
+            if (cp < 0x20) continue;
+            b.appendCodePoint(cp);
+        }
+        String out = b.toString();
+        if (singleLine) {
+            out = out.replaceAll("[ \\u00A0]+", " ").trim();
+        } else {
+            out = out.replaceAll("\\n{3,}", "\n\n").trim();
+        }
+        return out;
+    }
+
+    private static String pickThumbnail(JSONObject o, String base) {
+        JSONArray arr = o.optJSONArray("videoThumbnails");
+        String best = "";
+        int bestScore = -9999;
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject t = arr.optJSONObject(i);
+                if (t == null) continue;
+                int w = t.optInt("width", 0);
+                String u = t.optString("url", "");
+                if (u.length() == 0) continue;
+                int score;
+                if (w >= 300 && w <= 480) score = 1000 - Math.abs(w - 336);
+                else if (w < 300) score = 500 - Math.abs(w - 300);
+                else score = 100 - (w - 480) / 10;
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = resolveUrl(base, u);
+                }
+            }
+        }
+        if (best.length() == 0) {
+            String id = o.optString("videoId", "");
+            if (id.length() > 0) best = "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg";
+        }
+        return best;
+    }
+
+    private static List<Video> parseVideoArray(JSONArray arr, String base) {
+        List<Video> out = new ArrayList<>();
+        if (arr == null) return out;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            String type = o.optString("type", "video");
+            if (type.length() > 0 && !type.equals("video")) continue;
+            String id = o.optString("videoId", "");
+            if (id.length() == 0) continue;
+            Video v = new Video();
+            v.id = id;
+            v.title = cleanText(o.optString("title", ""), true);
+            v.author = cleanText(o.optString("author", ""), true);
+            v.channelId = o.optString("authorId", "");
+            v.lengthSeconds = o.optInt("lengthSeconds", 0);
+            v.durationText = Video.formatDuration(v.lengthSeconds);
+            v.publishedText = cleanText(o.optString("publishedText", ""), true);
+            v.viewCount = o.optLong("viewCount", 0);
+            v.thumbnailUrl = pickThumbnail(o, base);
+            v.fallbackImage = FALLBACKS[out.size() % FALLBACKS.length];
+            out.add(v);
+        }
+        return out;
+    }
+
+    private static String pickAvatar(JSONArray thumbs, String base) {
+        if (thumbs == null) return "";
+        String best = "";
+        int bestW = -1;
+        for (int i = 0; i < thumbs.length(); i++) {
+            JSONObject t = thumbs.optJSONObject(i);
+            if (t == null) continue;
+            String u = t.optString("url", "");
+            if (u.length() == 0) continue;
+            int w = t.optInt("width", 0);
+            if (w >= bestW) {
+                bestW = w;
+                best = resolveUrl(base, u);
+            }
+        }
+        return best;
+    }
+
+    public static List<Video> search(String query) throws Exception {
+        Exception last = null;
+        for (String base : orderedInstances()) {
+            try {
+                String url = base + "/api/v1/search?q=" + URLEncoder.encode(query, "UTF-8") + "&type=video";
+                String body = httpGet(url, 4000, 13000);
+                JSONArray arr = new JSONArray(body);
+                List<Video> out = parseVideoArray(arr, base);
+                if (!out.isEmpty()) {
+                    preferred = base;
+                    return out;
+                }
+                last = new Exception("搜索没有结果");
+            } catch (Exception e) {
+                Log.w("WTBackend", "search fail on " + base + " : " + e);
+                last = e;
+            }
+        }
+        throw new Exception("搜索失败，请检查网络" + (last != null && last.getMessage() != null ? "（" + last.getMessage() + "）" : ""));
+    }
+
+    public static List<Video> trending() throws Exception {
+        Exception last = null;
+        for (String base : orderedInstances()) {
+            try {
+                String body = httpGet(base + "/api/v1/trending?region=MY", 4000, 13000);
+                List<Video> out = parseVideoArray(new JSONArray(body), base);
+                if (!out.isEmpty()) {
+                    preferred = base;
+                    return out;
+                }
+                last = new Exception("没有热门内容");
+            } catch (Exception e) {
+                last = e;
+            }
+        }
+        // Some instances fail /trending; fall back to a broad search.
+        try {
+            return search("trending");
+        } catch (Exception e) {
+            throw new Exception("热门加载失败" + (last != null && last.getMessage() != null ? "（" + last.getMessage() + "）" : ""));
+        }
+    }
+
+    public static void fetchDetails(Video v) throws Exception {
+        fetchDetailsInternal(v, false, null);
+        // MediaPlayer can sit on a blocked googlevideo URL for ~38 seconds before
+        // reporting its error. Probe the direct stream first and, if it is not
+        // readable, switch to the Invidious local proxy before playback begins.
+        if (!streamReachable(v.videoUrl, 4000, 6000)) {
+            String direct = v.videoUrl;
+            Log.w("WTBackend", "direct stream unreadable for " + v.id + ", trying local proxy early");
+            try {
+                fetchDetailsLocal(v, null);
+                Log.w("WTBackend", "early local proxy ready for " + v.id);
+            } catch (Exception e) {
+                Log.w("WTBackend", "early local proxy failed for " + v.id + " : " + e);
+                // Keep the direct URL so the normal MediaPlayer error path can
+                // still try the remaining proxy instances.
+                v.videoUrl = direct;
+            }
+        }
+    }
+
+    /** Same as fetchDetails but asks Invidious to proxy the media (works when googlevideo returns 403). */
+    public static void fetchDetailsLocal(Video v) throws Exception {
+        fetchDetailsLocal(v, null);
+    }
+
+    /**
+     * Like fetchDetailsLocal, but skips proxy instances already tried in this
+     * playback session and returns the base URL that was actually used.
+     */
+    public static String fetchDetailsLocal(Video v, List<String> exclude) throws Exception {
+        return fetchDetailsInternal(v, true, exclude);
+    }
+
+    private static List<String> orderedLocalInstances(List<String> exclude) {
+        ArrayList<String> list = new ArrayList<>();
+        for (String s : LOCAL_PROXY_INSTANCES) {
+            if (exclude != null && exclude.contains(s)) continue;
+            list.add(s);
+        }
+        return list;
+    }
+
+    /**
+     * Confirm that the proxy URL actually starts delivering bytes before we hand
+     * it to MediaPlayer. Some instances return 200 + JSON but their local proxy
+     * stream is broken or too slow for the watch.
+     */
+    private static boolean streamReachable(String url, int connectMs, int readMs) {
+        if (url == null || url.length() == 0) return false;
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setConnectTimeout(connectMs);
+            conn.setReadTimeout(readMs);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", UA);
+            conn.setRequestProperty("Accept", "*/*");
+            conn.setRequestProperty("Range", "bytes=0-2047");
+            int code = conn.getResponseCode();
+            if (code != 200 && code != 206) {
+                Log.w("WTBackend", "proxy probe HTTP " + code + " on " + new URL(url).getHost());
+                return false;
+            }
+            InputStream is = conn.getInputStream();
+            byte[] buf = new byte[256];
+            int n = is.read(buf);
+            is.close();
+            if (n <= 0) {
+                Log.w("WTBackend", "proxy probe empty body on " + new URL(url).getHost());
+                return false;
+            }
+            return true;
+        } catch (Exception e) {
+            try {
+                Log.w("WTBackend", "proxy probe failed on " + new URL(url).getHost() + " : " + e);
+            } catch (Exception ignored) {
+            }
+            return false;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String fetchDetailsInternal(Video v, boolean local, List<String> exclude) throws Exception {
+        Exception last = null;
+        List<String> order = local ? orderedLocalInstances(exclude) : orderedInstances();
+        if (order.isEmpty()) throw new Exception("代理线路已全部尝试");
+        for (String base : order) {
+            try {
+                String body = httpGet(base + "/api/v1/videos/" + URLEncoder.encode(v.id, "UTF-8") + (local ? "?local=true" : ""), 4000, 16000);
+                JSONObject o = new JSONObject(body);
+                String title = o.optString("title", "");
+                if (title.length() == 0) throw new Exception("详情为空");
+                v.title = cleanText(title, true);
+                v.author = cleanText(o.optString("author", v.author), true);
+                v.channelId = o.optString("authorId", v.channelId);
+                String avatar = pickAvatar(o.optJSONArray("authorThumbnails"), base);
+                if (avatar.length() > 0) v.authorAvatar = avatar;
+                if (o.has("subCount")) {
+                    long sc = o.optLong("subCount", -1L);
+                    if (sc >= 0) v.subCount = sc;
+                }
+                v.lengthSeconds = o.optInt("lengthSeconds", v.lengthSeconds);
+                v.durationText = Video.formatDuration(v.lengthSeconds);
+                v.viewCount = o.optLong("viewCount", v.viewCount);
+                v.likeCount = o.optLong("likeCount", v.likeCount);
+                v.description = cleanText(o.optString("description", ""), false);
+                v.publishedText = cleanText(o.optString("publishedText", v.publishedText), true);
+                if (v.thumbnailUrl == null || v.thumbnailUrl.length() == 0) {
+                    v.thumbnailUrl = pickThumbnail(o, base);
+                }
+                // progressive muxed MP4 (360p / 320p)
+                JSONArray formats = o.optJSONArray("formatStreams");
+                String bestVideo = null;
+                int bestScore = -9999;
+                if (formats != null) {
+                    for (int i = 0; i < formats.length(); i++) {
+                        JSONObject f = formats.optJSONObject(i);
+                        if (f == null) continue;
+                        String type = f.optString("type", "");
+                        String u = f.optString("url", "");
+                        if (u.length() == 0 || !type.contains("video/mp4")) continue;
+                        int itag = f.optInt("itag", 0);
+                        String label = f.optString("qualityLabel", f.optString("resolution", ""));
+                        String enc = f.optString("encoding", "");
+                        int score = 0;
+                        if (itag == 18) score += 80;
+                        if (label.contains("360")) score += 40;
+                        else if (label.contains("320")) score += 35;
+                        else if (label.contains("240")) score += 25;
+                        else if (label.contains("480")) score += 15;
+                        if (enc.toLowerCase().contains("h264") || enc.toLowerCase().contains("avc")) score += 20;
+                        if (score > bestScore) {
+                            bestScore = score;
+                            bestVideo = resolveUrl(base, u);
+                        }
+                    }
+                }
+                if (bestVideo == null) throw new Exception("该视频没有可用的渐进流（可能是直播或受限内容）");
+                v.videoUrl = bestVideo;
+                if (local && !streamReachable(v.videoUrl, 5000, 8000)) {
+                    throw new Exception("代理流无法读取");
+                }
+                // audio-only m4a
+                JSONArray adapt = o.optJSONArray("adaptiveFormats");
+                String bestAudio = null;
+                int bestAudioScore = -9999;
+                if (adapt != null) {
+                    for (int i = 0; i < adapt.length(); i++) {
+                        JSONObject f = adapt.optJSONObject(i);
+                        if (f == null) continue;
+                        String type = f.optString("type", "");
+                        String u = f.optString("url", "");
+                        if (u.length() == 0 || !type.contains("audio/")) continue;
+                        int itag = f.optInt("itag", 0);
+                        int br = f.optInt("bitrate", 0);
+                        int score = 0;
+                        if (type.contains("audio/mp4")) score += 1000;
+                        if (itag == 140) score += 100;
+                        if (itag == 139) score += 80;
+                        if (br > 64000 && br <= 160000) score += 20;
+                        if (score > bestAudioScore) {
+                            bestAudioScore = score;
+                            bestAudio = resolveUrl(base, u);
+                        }
+                    }
+                }
+                v.audioUrl = bestAudio != null ? bestAudio : "";
+                if (!local) preferred = base;
+                return base;
+            } catch (Exception e) {
+                Log.w("WTBackend", "details fail on " + base + " for " + v.id + " : " + e);
+                last = e;
+            }
+        }
+        String prefix = local ? "代理线路不可用" : "视频加载失败";
+        throw new Exception(prefix + (last != null && last.getMessage() != null ? "（" + last.getMessage() + "）" : ""));
+    }
+
+    /**
+     * Related videos for a seed video (Invidious returns YouTube's related
+     * recommendations). Used to build the account-personalised home feed from
+     * the user's liked videos and local watch history.
+     */
+    public static List<Video> fetchRecommended(String videoId, int limit) throws Exception {
+        Exception last = null;
+        for (String base : orderedInstances()) {
+            try {
+                String body = httpGet(base + "/api/v1/videos/" + URLEncoder.encode(videoId, "UTF-8"), 4000, 12000);
+                JSONObject o = new JSONObject(body);
+                JSONArray rec = o.optJSONArray("recommendedVideos");
+                if (rec == null || rec.length() == 0) throw new Exception("没有相关推荐");
+                List<Video> all = parseVideoArray(rec, base);
+                ArrayList<Video> out = new ArrayList<>();
+                for (Video v : all) {
+                    if (v.id == null || v.id.length() == 0) continue;
+                    if (v.lengthSeconds <= 0) continue; // skip live/unknown streams
+                    out.add(v);
+                    if (out.size() >= limit) break;
+                }
+                if (out.isEmpty()) throw new Exception("相关推荐为空");
+                preferred = base;
+                return out;
+            } catch (Exception e) {
+                last = e;
+                Log.w("WTBackend", "recommended fail on " + base + " for " + videoId + " : " + e);
+            }
+        }
+        throw new Exception("相关推荐加载失败" + (last != null && last.getMessage() != null ? "（" + last.getMessage() + "）" : ""));
+    }
+
+    /** Fetch the uploader's subscriber count + avatar (video payloads usually omit subCount). */
+    public static void fillChannelStats(Video v) throws Exception {
+        if (v == null || v.channelId == null || v.channelId.length() == 0) {
+            throw new Exception("缺少频道信息");
+        }
+        Exception last = null;
+        for (String base : orderedInstances()) {
+            try {
+                String body = httpGet(base + "/api/v1/channels/" + URLEncoder.encode(v.channelId, "UTF-8"), 4000, 12000);
+                JSONObject o = new JSONObject(body);
+                String avatar = pickAvatar(o.optJSONArray("authorThumbnails"), base);
+                if (avatar.length() > 0) v.authorAvatar = avatar;
+                if (o.has("subCount")) {
+                    long sc = o.optLong("subCount", -1L);
+                    if (sc >= 0) {
+                        v.subCount = sc;
+                        preferred = base;
+                        return;
+                    }
+                }
+                last = new Exception("没有订阅人数");
+            } catch (Exception e) {
+                last = e;
+            }
+        }
+        throw new Exception("订阅人数加载失败" + (last != null && last.getMessage() != null ? "（" + last.getMessage() + "）" : ""));
+    }
+
+    public static List<CommentItem> fetchComments(String videoId) throws Exception {
+        Exception last = null;
+        for (String base : orderedInstances()) {
+            try {
+                String body = httpGet(base + "/api/v1/comments/" + URLEncoder.encode(videoId, "UTF-8"), 4000, 12000);
+                JSONObject o = new JSONObject(body);
+                JSONArray arr = o.optJSONArray("comments");
+                List<CommentItem> out = new ArrayList<>();
+                if (arr != null) {
+                    for (int i = 0; i < arr.length() && out.size() < 12; i++) {
+                        JSONObject c = arr.optJSONObject(i);
+                        if (c == null) continue;
+                        CommentItem ci = new CommentItem();
+                        ci.author = cleanText(c.optString("author", ""), true);
+                        ci.content = cleanText(c.optString("content", ""), false);
+                        ci.likeCount = c.optLong("likeCount", 0);
+                        ci.publishedText = cleanText(c.optString("publishedText", ""), true);
+                        ci.avatarUrl = resolveUrl(base, c.optString("authorThumbnail", ""));
+                        if (ci.content.length() > 0) out.add(ci);
+                    }
+                }
+                preferred = base;
+                return out;
+            } catch (Exception e) {
+                last = e;
+            }
+        }
+        throw new Exception("评论加载失败");
+    }
+}
