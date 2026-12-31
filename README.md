@@ -7,6 +7,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/byliew07/WristTube/releases/latest"><img alt="Download latest APK" src="https://img.shields.io/badge/download-latest%20APK-FF6B4A?style=flat-square&logo=github"></a>
   <img alt="Android 8.1 / API 27" src="https://img.shields.io/badge/Android-8.1%20%2F%20API%2027-3DDC84?style=flat-square">
   <img alt="Java 8" src="https://img.shields.io/badge/Java-8-ED8B00?style=flat-square">
   <img alt="320 × 360" src="https://img.shields.io/badge/UI-320%20%C3%97%20360-FF6B4A?style=flat-square">
@@ -16,27 +17,36 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/banner.png" alt="WristTube — a lightweight YouTube client for the 小天才 Z8 smartwatch" width="100%">
+  <img src="docs/assets/banner.png" alt="WristTube — a lightweight YouTube client for Android smartwatches running Android 8.1+" width="100%">
 </p>
 
 <a id="english"></a>
 
 ## English
 
-**WristTube** is a lightweight, full-screen YouTube client built for the **小天才 Z8** smartwatch — an Android 8.1 (API 27) watch with a 320×360 display, roughly 1 GB of RAM, and no Google Mobile Services. It is written in pure Java and draws its entire interface on a custom Canvas: no AndroidX, no Compose, no GMS. The result is a ~2.6 MB APK designed to feel at home on a tiny wrist screen.
+**WristTube** is a lightweight, full-screen YouTube client for **Android smartwatches**. It is built to run on **Android 8.1 (API 27) and newer** without Google Mobile Services — including older watches that official YouTube no longer supports. The UI is drawn on a 320×360 virtual Canvas and scaled to the watch's display, and the app is pure Java: no AndroidX, no Compose, no GMS. The result is a ~2.6 MB APK designed to feel at home on a tiny wrist screen.
 
 > [!NOTE]
-> **Status — personal beta, v0.5.2.** Built and tested on a 小天才 Z8 (armeabi-v7a). This is a hobby project, not an official YouTube client.
+> **Status — personal beta, v0.5.2.** Built for Android 8.1+ smartwatches; developed and tested on a 小天才 Z8 (armeabi-v7a, 320×360). This is a hobby project, not an official YouTube client.
 
 > [!IMPORTANT]
-> **No APK or OAuth client secret is published in this repository.** A built debug APK embeds a Google OAuth client secret, so the binary is intentionally omitted. Follow [Build from source](#build-from-source) to create one with your own Google OAuth client. The public source mirrors v0.5.2 with one personal email address removed from an error message.
+> **No OAuth client secret is published here.** The public release APK is built without the author's Google OAuth credentials, so Google sign-in is disabled in that build; browsing, search, recommendations and playback still work. To enable Google sign-in, follow [Build from source](#build-from-source) with your own OAuth client. The public source mirrors v0.5.2 with one personal email address removed from an error message.
+
+### Download
+
+[**Download the latest APK from GitHub Releases →**](https://github.com/byliew07/WristTube/releases/latest)
+
+- `WristTube-v0.5.2.apk` — ~2.6 MB, debug-signed, minSdk 27 (Android 8.1), no GMS required.
+- The public build has **no OAuth credentials**, so Google sign-in is disabled. Invidious-powered browsing, search, recommendations and playback work; subscriptions and liked videos need your own OAuth client and a source build.
+- Install with ADB: `adb install -r WristTube-v0.5.2.apk`.
 
 ### At a glance
 
 | | |
 |:--|:--|
-| **Target device** | 小天才 Z8 / XTC Z8 · Android 8.1 (API 27) · armeabi-v7a |
-| **Display** | 320 × 360 px · 2× density |
+| **Platform** | Android smartwatches · Android 8.1+ (API 27+) · armeabi-v7a · no GMS |
+| **Display** | Canvas UI designed on a 320×360 base and scaled to the watch's screen |
+| **Tested on** | 小天才 Z8 · Android 8.1 · 320×360 |
 | **UI** | 100% custom Canvas drawing · dark theme · coral accent |
 | **Stack** | Java 8 · Android framework only · no AndroidX / Compose / GMS |
 | **Package** | `com.wristtube.app` · v0.5.2 (versionCode 17) · debug-signed |
@@ -44,6 +54,7 @@
 
 ### Highlights
 
+- ⌚ **Made for Android 8.1+ watches** — a full YouTube client for older Android smartwatches without GMS. The Canvas UI scales to the watch screen, so it is not tied to one brand or model.
 - 🔐 **Google sign-in without GMS** — standard OAuth 2.0 device-code flow (“TVs and Limited Input devices”). The app shows a code, you approve it on your phone, and it receives read-only access to your YouTube subscriptions and liked videos. Tokens stay on the watch and refresh automatically.
 - ✨ **A home feed built from your interests** — seeds are taken from your liked videos and local watch history; related videos are fetched from Invidious, deduplicated, and shown as a feed of up to 24 large-cover cards. Logged-out first launch falls back to generic content.
 - 🧭 **Details that swipe like pages** — Channel, Comments and Up Next live in a custom pager with 1:1 finger tracking, peeking neighbour pages, rubber-band edges and a 220 ms settle. The watch's system `SwipeDismissLayout` is disabled reflectively so horizontal drags belong to the app.
@@ -72,7 +83,7 @@ The v0.5.2 channel page, top and scrolled:
 
 ```mermaid
 flowchart LR
-    Z8["小天才 Z8<br/>Android 8.1 · 320×360"] --> UI["WatchView<br/>custom Canvas UI"]
+    WATCH["Android smartwatch<br/>Android 8.1+ · no GMS"] --> UI["WatchView<br/>custom Canvas UI"]
     UI --> MAIN["MainActivity<br/>lifecycle · players · pager"]
     MAIN --> AUTH["GoogleAuth<br/>device-code OAuth"]
     AUTH --> YT["YouTube Data API v3<br/>read-only"]
@@ -152,7 +163,7 @@ flowchart LR
 - **Black-screen recovery is best-effort.** Disabling the system swipe layout and adding a 4.5 s first-frame watchdog improved first-frame playback on the test watch, but the persistent black-screen case is not conclusively proven fixed. Reproducible reports with the video and steps are welcome.
 - **Audio verification is still open.** Audio-mode previous/next and background listening are implemented and included in v0.5.2, but a dedicated final on-device verification and fresh screenshots of those two features were not completed. The gallery intentionally omits the older audio-page screenshots.
 - **UI language.** The in-app interface is currently Chinese only; this README is bilingual. UI localization is not implemented yet.
-- **Single device target.** Tested only on a 小天才 Z8; other watches, resolutions and firmware are untested. The APK uses a debug signature.
+- **Tested on one model so far.** Verified on a 小天才 Z8 (Android 8.1, 320×360, armeabi-v7a). The UI scales to the display, but other brands, aspect ratios and firmware are still untested; reports are welcome. The APK uses a debug signature.
 
 ### Roadmap
 
@@ -160,12 +171,12 @@ flowchart LR
 - [ ] Final on-device verification and fresh captures for audio previous/next and background listening
 - [ ] Optional MediaSession / notification playback controls
 - [ ] Real subscribe/like write actions (requires broader OAuth scopes and a redesigned consent flow)
-- [ ] English UI and wider device support
+- [ ] English UI and community testing on more Android 8.1 watch models
 
 ### Credits and license
 
 - Fonts, icons, placeholder photography, screenshots and third-party services are credited in [`docs/CREDITS.md`](docs/CREDITS.md). License texts are in [`docs/licenses/`](docs/licenses/).
-- WristTube is an independent hobby project and is **not affiliated with Google, YouTube or 小天才 (XTC)**.
+- WristTube is an independent hobby project and is **not affiliated with Google, YouTube or any watch manufacturer**.
 - No open-source license has been chosen for the project code yet. It is published for viewing and reference; third-party components remain under their own licenses. © 2026 Bryan Liew.
 
 <p align="right"><a href="#zh">跳到简体中文 ↓</a></p>
@@ -176,20 +187,29 @@ flowchart LR
 
 ## 简体中文
 
-**腕上放映室（WristTube）** 是一款为 **小天才 Z8** 智能手表打造的轻量全屏 YouTube 客户端。设备环境是 Android 8.1（API 27）、320×360 屏幕、约 1GB 内存、没有 Google 移动服务（GMS）。整个 App 用纯 Java 编写，所有界面都靠自定义 Canvas 绘制：不用 AndroidX、不用 Compose、不依赖 GMS。最终安装包约 **2.6 MB**，希望在小手腕上也能顺手好看。
+**腕上放映室（WristTube）** 是一款面向**安卓智能手表**的轻量全屏 YouTube 客户端，兼容 **Android 8.1（API 27）及以上**系统，无需 Google 移动服务（GMS）——让较老的安卓手表也能刷 YouTube。界面基于 320×360 虚拟画布绘制并随手表屏幕尺寸缩放；整个 App 用纯 Java 编写，所有界面都靠自定义 Canvas 绘制：不用 AndroidX、不用 Compose、不依赖 GMS。最终安装包约 **2.6 MB**，希望在小手腕上也能顺手好看。
 
 > [!NOTE]
-> **状态：个人自用 Beta，v0.5.2。** 在一台小天才 Z8（armeabi-v7a）上开发和测试；这是一个业余项目，不是官方 YouTube 客户端。
+> **状态：个人自用 Beta，v0.5.2。** 面向 Android 8.1+ 安卓手表，在一台小天才 Z8（armeabi-v7a、320×360）上开发和测试；这是一个业余项目，不是官方 YouTube 客户端。
 
 > [!IMPORTANT]
-> **仓库里没有放 APK，也没有放 OAuth 客户端密钥。** 构建出来的 debug APK 会内嵌 Google OAuth Client Secret，所以安装包被特意排除在外。请按[从源码构建](#build-zh)使用你自己的 Google OAuth 客户端生成 APK。公开源码对应 v0.5.2，仅删去了一条报错文案里的个人邮箱地址。
+> **仓库里没有放 OAuth 客户端密钥。** 公开 Release 里的 APK 不含作者自己的 Google OAuth 凭据，因此该构建无法使用 Google 登录；浏览、搜索、推荐和播放仍然可用。需要 Google 登录请按[从源码构建](#build-zh)换成你自己的 OAuth 客户端后重新构建。公开源码对应 v0.5.2，仅删去了一条报错文案里的个人邮箱地址。
+
+### 下载
+
+[**前往 GitHub Releases 下载最新 APK →**](https://github.com/byliew07/WristTube/releases/latest)
+
+- `WristTube-v0.5.2.apk` — 约 2.6 MB，debug 签名，minSdk 27（Android 8.1），无需 GMS。
+- 公开构建**不含 OAuth 凭据**，因此 Google 登录不可用；基于 Invidious 的浏览、搜索、推荐和播放仍可使用。订阅与喜欢的视频需要换成你自己的 OAuth 客户端后从源码构建。
+- 通过 ADB 安装：`adb install -r WristTube-v0.5.2.apk`。
 
 ### 一眼看懂
 
 | | |
 |:--|:--|
-| **目标设备** | 小天才 Z8 / XTC Z8 · Android 8.1（API 27）· armeabi-v7a |
-| **屏幕** | 320 × 360 px · 2× 密度 |
+| **平台** | 安卓智能手表 · Android 8.1+（API 27+）· armeabi-v7a · 无需 GMS |
+| **屏幕** | Canvas 界面以 320×360 为基准设计，并按手表实际屏幕缩放 |
+| **测试机型** | 小天才 Z8 · Android 8.1 · 320×360 |
 | **界面** | 100% 自定义 Canvas 绘制 · 深色主题 · 珊瑚橙强调色 |
 | **技术栈** | Java 8 · 仅 Android Framework · 无 AndroidX / Compose / GMS |
 | **包名** | `com.wristtube.app` · v0.5.2（versionCode 17）· debug 签名 |
@@ -197,6 +217,7 @@ flowchart LR
 
 ### 功能亮点
 
+- ⌚ **为 Android 8.1+ 手表而生**——面向没有 GMS 的较老安卓智能手表，提供完整的 YouTube 客户端；Canvas 界面随屏幕缩放，不绑定某一个品牌或机型。
 - 🔐 **没有 GMS 也能登录 Google**——标准 OAuth 2.0 设备码流程（「TV 和 limited input device」）。手表显示验证码，手机确认授权，App 获得 YouTube 订阅与喜欢的只读权限；令牌保存在本机并自动刷新。
 - ✨ **按你兴趣生成的首页**——用「喜欢」的视频和本机观看历史作种子，从 Invidious 拉取相关推荐，去重后最多 24 条大封面卡片。未登录且没有历史时回退到通用内容。
 - 🧭 **像翻页一样顺手的三页详情**——频道、评论、接下来三页放在自定义 Pager 里：跟手 1:1、相邻页露出、边缘回弹、松手 220ms 吸附。通过反射禁用了手表系统的 `SwipeDismissLayout`，横向滑动完全交给 App。
@@ -225,7 +246,7 @@ v0.5.2 的频道页，顶部与下滑后：
 
 ```mermaid
 flowchart LR
-    Z8["小天才 Z8<br/>Android 8.1 · 320×360"] --> UI["WatchView<br/>自定义 Canvas 界面"]
+    WATCH["安卓智能手表<br/>Android 8.1+ · 无需 GMS"] --> UI["WatchView<br/>自定义 Canvas 界面"]
     UI --> MAIN["MainActivity<br/>生命周期 · 播放器 · Pager"]
     MAIN --> AUTH["GoogleAuth<br/>设备码 OAuth"]
     AUTH --> YT["YouTube Data API v3<br/>只读"]
@@ -305,7 +326,7 @@ flowchart LR
 - **黑屏恢复是尽力而为。** 禁用系统滑动布局加上 4.5 秒首帧看门狗，改善了测试设备的起播表现，但持续黑屏是否彻底解决还缺少充分验证。欢迎提供可复现的视频和操作步骤。
 - **音频功能还缺最终实机复验。** 音频页上一首/下一首和后台收听已经实现并包含在 v0.5.2 中，但专门的最终真机验证与新版音频页截图尚未完成；画廊因此故意不放旧版音频页截图。
 - **界面语言。** App 内界面目前只有中文，本 README 提供中英双语；UI 多语言尚未实现。
-- **只针对一台设备。** 仅在小天才 Z8 上测试；其他手表、分辨率和固件未验证。APK 使用 debug 签名。
+- **目前只在一台机型上验证。** 已在小天才 Z8（Android 8.1、320×360、armeabi-v7a）上实测；界面会随屏幕缩放，但其他品牌、屏幕比例和固件仍未验证，欢迎反馈。APK 使用 debug 签名。
 
 ### 路线图
 
@@ -313,12 +334,12 @@ flowchart LR
 - [ ] 音频上一首/下一首和后台收听的最终真机复验与新版截图
 - [ ] 可选的 MediaSession / 通知栏播放控制
 - [ ] 真正的订阅/点赞写入（需要更广的 OAuth 权限并重新设计授权流程）
-- [ ] 英文界面与更广的设备适配
+- [ ] 英文界面，以及更多 Android 8.1 手表的社区测试
 
 ### 致谢与许可
 
 - 字体、图标、占位图片、截图和第三方服务见 [`docs/CREDITS.md`](docs/CREDITS.md)；许可证全文见 [`docs/licenses/`](docs/licenses/)。
-- 腕上放映室是独立的业余项目，**与 Google、YouTube、小天才（XTC）没有关联**，也未获得其背书。
+- 腕上放映室是独立的业余项目，**与 Google、YouTube 或任何手表厂商没有关联**，也未获得其背书。
 - 项目代码暂未选择开源许可证，公开仅供查看与参考；第三方组件仍分别适用其自身许可证。© 2026 Bryan Liew。
 
 <p align="right"><a href="#english">back to top · 回到英文 ↑</a></p>
