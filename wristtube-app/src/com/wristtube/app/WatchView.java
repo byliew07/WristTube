@@ -80,7 +80,6 @@ public class WatchView extends View {
     private static final float AUD_BIG_L = 48f, AUD_BIG_T = 28f, AUD_BIG_R = 272f, AUD_BIG_B = 252f;
     private static final float AUD_CTRL_Y = 316f;
 
-    private static final String[] HOME_FALLBACKS = {"city.jpg", "tech.jpg", "space.jpg", "mountain.jpg", "lofi.jpg", "watch.jpg", "coffee.jpg", "food.jpg"};
 
     private final MainActivity activity;
     private final Prefs prefs;
@@ -675,11 +674,6 @@ public class WatchView extends View {
         c.restore();
     }
 
-    private String fallbackFor(Video v, int index) {
-        if (v != null && v.fallbackImage != null && v.fallbackImage.length() > 0) return v.fallbackImage;
-        return HOME_FALLBACKS[Math.abs(index) % HOME_FALLBACKS.length];
-    }
-
     private Bitmap thumbFor(Video v, int index) {
         if (v == null) return null;
         Bitmap b = null;
@@ -692,7 +686,10 @@ public class WatchView extends View {
             v.thumb = b;
             return b;
         }
-        return images.getAsset(fallbackFor(v, index));
+        // Never show an unrelated stock photo here. The real thumbnail may still
+        // be downloading after the feed metadata arrives; drawThumb shows a
+        // neutral placeholder until the actual cover is ready.
+        return null;
     }
 
     private void drawThumb(Canvas c, Video v, int index, float l, float t, float r, float b, float rad, boolean fade) {
@@ -711,6 +708,10 @@ public class WatchView extends View {
             }
         } else {
             rr(c, l, t, r, b, rad, SURFACE2);
+            float cx = (l + r) * 0.5f;
+            float cy = (t + b) * 0.5f;
+            float side = Math.min(r - l, b - t);
+            icon(c, "image", cx, cy, Math.max(16f, Math.min(28f, side * 0.22f)), 0x40FFFFFF);
         }
     }
 
@@ -1939,7 +1940,7 @@ public class WatchView extends View {
         drawSettingCard(c, 174, 114, "后台收听", prefs.backgroundPlay() ? "开" : "关",
                 "离开应用或息屏后继续播放声音。\n会更耗电。", false);
         drawSettingCard(c, 298, 80, "自动连播", prefs.autoPlay() ? "开" : "关", null, false);
-        drawSettingCard(c, 388, 80, "版本", "0.5.3", null, false);
+        drawSettingCard(c, 388, 80, "版本", "0.5.4", null, false);
         maxScroll = Math.max(0, 388 + 80 - 360 + 16);
         if (scrollY > maxScroll) scrollY = maxScroll;
         c.restore();
