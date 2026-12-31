@@ -550,6 +550,7 @@ public class MainActivity extends Activity {
         Log.i("WTLifecycle", "onDestroy");
         saveCurrentPosition();
         handler.removeCallbacks(tick);
+        handler.removeCallbacksAndMessages(null);
         releasePlayers();
         io.shutdownNow();
         if (watch != null) watch.shutdown();

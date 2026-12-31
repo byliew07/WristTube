@@ -74,6 +74,19 @@ public class Backend {
         }
     }
 
+    /**
+     * One HTTP attempt bounded by a shared deadline. A failing Invidious instance
+     * must not consume the whole fallback budget; requests still in flight get
+     * shorter timeouts as the deadline approaches.
+     */
+    private static String httpGetBefore(String urlString, long deadline, int connectTimeout, int readTimeout) throws Exception {
+        long left = deadline - System.currentTimeMillis();
+        if (left < 800L) throw new Exception("请求超时");
+        long connect = Math.min((long) connectTimeout, Math.max(600L, left / 3L));
+        long read = Math.min((long) readTimeout, Math.max(600L, left - connect));
+        return httpGet(urlString, (int) connect, (int) read);
+    }
+
     private static String resolveUrl(String base, String u) {
         if (u == null) return "";
         u = u.trim();
@@ -192,10 +205,12 @@ public class Backend {
 
     public static List<Video> search(String query) throws Exception {
         Exception last = null;
+        long deadline = System.currentTimeMillis() + 22_000L;
         for (String base : orderedInstances()) {
+            if (System.currentTimeMillis() >= deadline) break;
             try {
                 String url = base + "/api/v1/search?q=" + URLEncoder.encode(query, "UTF-8") + "&type=video";
-                String body = httpGet(url, 4000, 13000);
+                String body = httpGetBefore(url, deadline, 4000, 13000);
                 JSONArray arr = new JSONArray(body);
                 List<Video> out = parseVideoArray(arr, base);
                 if (!out.isEmpty()) {
@@ -420,9 +435,12 @@ public class Backend {
      */
     public static List<Video> fetchRecommended(String videoId, int limit) throws Exception {
         Exception last = null;
+        long deadline = System.currentTimeMillis() + 9_000L;
         for (String base : orderedInstances()) {
+            if (System.currentTimeMillis() >= deadline) break;
             try {
-                String body = httpGet(base + "/api/v1/videos/" + URLEncoder.encode(videoId, "UTF-8"), 4000, 12000);
+                String body = httpGetBefore(base + "/api/v1/videos/" + URLEncoder.encode(videoId, "UTF-8"),
+                        deadline, 4000, 12000);
                 JSONObject o = new JSONObject(body);
                 JSONArray rec = o.optJSONArray("recommendedVideos");
                 if (rec == null || rec.length() == 0) throw new Exception("没有相关推荐");

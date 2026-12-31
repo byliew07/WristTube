@@ -172,7 +172,7 @@ public class WatchView extends View {
         super(activity);
         this.activity = activity;
         this.prefs = new Prefs(activity);
-        this.images = new ImageLoader(activity.getAssets());
+        this.images = new ImageLoader(activity);
         this.google = new GoogleAuth(activity);
         setFocusable(true);
         scroller = new OverScroller(activity);
@@ -930,9 +930,12 @@ public class WatchView extends View {
                 }));
             }
             LinkedHashMap<String, Video> out = new LinkedHashMap<>();
+            long deadline = System.currentTimeMillis() + 14_000L;
             for (Future<List<Video>> f : futures) {
+                long left = deadline - System.currentTimeMillis();
+                if (left <= 0L) break;
                 try {
-                    List<Video> list = f.get(14, TimeUnit.SECONDS);
+                    List<Video> list = f.get(left, TimeUnit.MILLISECONDS);
                     if (list == null) continue;
                     for (Video v : list) {
                         if (v == null || v.id == null || v.id.length() == 0) continue;
@@ -1940,7 +1943,7 @@ public class WatchView extends View {
         drawSettingCard(c, 174, 114, "后台收听", prefs.backgroundPlay() ? "开" : "关",
                 "离开应用或息屏后继续播放声音。\n会更耗电。", false);
         drawSettingCard(c, 298, 80, "自动连播", prefs.autoPlay() ? "开" : "关", null, false);
-        drawSettingCard(c, 388, 80, "版本", "0.5.4", null, false);
+        drawSettingCard(c, 388, 80, "版本", "0.5.5", null, false);
         maxScroll = Math.max(0, 388 + 80 - 360 + 16);
         if (scrollY > maxScroll) scrollY = maxScroll;
         c.restore();
