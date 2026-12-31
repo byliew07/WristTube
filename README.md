@@ -1,14 +1,25 @@
+<h1 align="center">WristTube · 腕上放映室</h1>
+
+<p align="center"><em>A tiny YouTube client for your wrist. · 装在手腕上的 YouTube。</em></p>
+
+<p align="center"><a href="#english">English</a> · <a href="#zh">简体中文</a></p>
+
+<p align="center">
+  <a href="https://github.com/byliew07/WristTube/releases/latest"><img alt="Download latest APK" src="https://img.shields.io/badge/download-latest%20APK-FF6B4A?style=for-the-badge&logo=github&logoColor=white"></a>
+</p>
+
+<p align="center">
+  <img alt="Android 8.1 / API 27" src="https://img.shields.io/badge/Android-8.1%20%2F%20API%2027-3DDC84?style=flat-square">
+  <img alt="Java 8" src="https://img.shields.io/badge/Java-8-ED8B00?style=flat-square">
+  <img alt="320 × 360" src="https://img.shields.io/badge/UI-320%20%C3%97%20360-FF6B4A?style=flat-square">
+  <img alt="APK ~2.6 MB" src="https://img.shields.io/badge/APK-~2.6%20MB-FF6B4A?style=flat-square">
+  <img alt="Version v0.5.5" src="https://img.shields.io/badge/version-v0.5.5-FF6B4A?style=flat-square">
+  <img alt="Personal beta" src="https://img.shields.io/badge/status-personal%20beta-6B7280?style=flat-square">
+</p>
+
 <p align="center">
   <img src="docs/assets/banner.png" alt="WristTube — a lightweight YouTube client for Android smartwatches running Android 8.1+" width="100%">
 </p>
-
-<p align="center">
-  <a href="https://github.com/byliew07/WristTube/releases/latest"><img alt="Download APK" src="https://img.shields.io/badge/Download-APK-FF6B4A?style=for-the-badge&logo=github&logoColor=white"></a>
-  &nbsp;
-  <a href="docs/FULL_GUIDE.md"><img alt="Full guide" src="https://img.shields.io/badge/Full%20guide-6B7280?style=for-the-badge"></a>
-</p>
-
-<p align="center"><a href="#english">English</a> · <a href="#zh">简体中文</a></p>
 
 <a id="english"></a>
 ## English
