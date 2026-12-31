@@ -22,7 +22,7 @@ APP_JAR = BASE / "out" / "app.jar"
 DEX = BASE / "out" / "dex"
 UNSIGNED = OUT / "wristtube-unsigned.apk"
 ALIGNED = OUT / "wristtube-aligned.apk"
-SIGNED = OUT / "WristTube-v0.5.2-debug.apk"
+SIGNED = OUT / "WristTube-v0.5.3-debug.apk"
 KEYSTORE = OUT / "debug.keystore"
 
 
