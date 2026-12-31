@@ -12,7 +12,7 @@
   <img alt="Java 8" src="https://img.shields.io/badge/Java-8-ED8B00?style=flat-square">
   <img alt="320 × 360" src="https://img.shields.io/badge/UI-320%20%C3%97%20360-FF6B4A?style=flat-square">
   <img alt="APK ~2.6 MB" src="https://img.shields.io/badge/APK-~2.6%20MB-FF6B4A?style=flat-square">
-  <img alt="Version v0.5.2" src="https://img.shields.io/badge/version-v0.5.2-FF6B4A?style=flat-square">
+  <img alt="Version v0.5.3" src="https://img.shields.io/badge/version-v0.5.3-FF6B4A?style=flat-square">
   <img alt="Personal beta" src="https://img.shields.io/badge/status-personal%20beta-6B7280?style=flat-square">
 </p>
 
@@ -27,18 +27,20 @@
 **WristTube** is a lightweight, full-screen YouTube client for **Android smartwatches**. It is built to run on **Android 8.1 (API 27) and newer** without Google Mobile Services — including older watches that official YouTube no longer supports. The UI is drawn on a 320×360 virtual Canvas and scaled to the watch's display, and the app is pure Java: no AndroidX, no Compose, no GMS. The result is a ~2.6 MB APK designed to feel at home on a tiny wrist screen.
 
 > [!NOTE]
-> **Status — personal beta, v0.5.2.** Built for Android 8.1+ smartwatches; developed and tested on a 小天才 Z8 (armeabi-v7a, 320×360). This is a hobby project, not an official YouTube client.
+> **Status — personal beta, v0.5.3.** Built for Android 8.1+ smartwatches; developed and tested on a 小天才 Z8 (armeabi-v7a, 320×360). This is a hobby project, not an official YouTube client.
 
 > [!IMPORTANT]
-> **No OAuth client secret is published here.** The public release APK is built without the author's Google OAuth credentials, so Google sign-in is disabled in that build; browsing, search, recommendations and playback still work. To enable Google sign-in, follow [Build from source](#build-from-source) with your own OAuth client. The public source mirrors v0.5.2 with one personal email address removed from an error message.
+> **The OAuth client secret stays on the server.** Google sign-in in the public build works through a small OAuth proxy (Google Apps Script) that performs the device-code and refresh-token exchanges. The client secret is held only in that private backend; the APK and this repository contain no Google OAuth credential. The app's proxy URL + shared app key are in `oauth_proxy.json`; that shared key is a public app identifier, not a confidential secret.
+
+**New in v0.5.3:** Google sign-in in the public build goes through the server-side proxy, so you can download the APK and sign in without building from source. The public source contains the same proxy-enabled code.
 
 ### Download
 
 [**Download the latest APK from GitHub Releases →**](https://github.com/byliew07/WristTube/releases/latest)
 
-- `WristTube-v0.5.2.apk` — ~2.6 MB, debug-signed, minSdk 27 (Android 8.1), no GMS required.
-- The public build has **no OAuth credentials**, so Google sign-in is disabled. Invidious-powered browsing, search, recommendations and playback work; subscriptions and liked videos need your own OAuth client and a source build.
-- Install with ADB: `adb install -r WristTube-v0.5.2.apk`.
+- `WristTube-v0.5.3.apk` — ~2.6 MB, debug-signed, minSdk 27 (Android 8.1), no GMS required.
+- Google sign-in works out of the box through the WristTube OAuth proxy. **Note:** the OAuth app is in Production but not yet Google-verified; the consent screen may show an “unverified app” warning, and the lifetime user cap is 100 until verification is complete.
+- Install with ADB: `adb install -r WristTube-v0.5.3.apk`. Sign-in is optional — browsing, search, recommendations and playback work without an account.
 
 ### At a glance
 
@@ -49,13 +51,14 @@
 | **Tested on** | 小天才 Z8 · Android 8.1 · 320×360 |
 | **UI** | 100% custom Canvas drawing · dark theme · coral accent |
 | **Stack** | Java 8 · Android framework only · no AndroidX / Compose / GMS |
-| **Package** | `com.wristtube.app` · v0.5.2 (versionCode 17) · debug-signed |
+| **Package** | `com.wristtube.app` · v0.5.3 (versionCode 18) · debug-signed |
+| **Google sign-in** | Device-code OAuth via an Apps Script proxy · client secret server-side |
 | **Build** | Python orchestrator → `aapt2` + `javac` + `d8` + `apksigner` |
 
 ### Highlights
 
 - ⌚ **Made for Android 8.1+ watches** — a full YouTube client for older Android smartwatches without GMS. The Canvas UI scales to the watch screen, so it is not tied to one brand or model.
-- 🔐 **Google sign-in without GMS** — standard OAuth 2.0 device-code flow (“TVs and Limited Input devices”). The app shows a code, you approve it on your phone, and it receives read-only access to your YouTube subscriptions and liked videos. Tokens stay on the watch and refresh automatically.
+- 🔐 **Google sign-in without GMS** — standard OAuth 2.0 device-code flow (“TVs and Limited Input devices”). The app shows a code, you approve it on your phone, and it receives read-only access to your YouTube subscriptions and liked videos. In v0.5.3 the token exchanges run through a small server-side proxy, so the OAuth client secret never ships in the APK.
 - ✨ **A home feed built from your interests** — seeds are taken from your liked videos and local watch history; related videos are fetched from Invidious, deduplicated, and shown as a feed of up to 24 large-cover cards. Logged-out first launch falls back to generic content.
 - 🧭 **Details that swipe like pages** — Channel, Comments and Up Next live in a custom pager with 1:1 finger tracking, peeking neighbour pages, rubber-band edges and a 220 ms settle. The watch's system `SwipeDismissLayout` is disabled reflectively so horizontal drags belong to the app.
 - ▶️ **Video playback that copes with real life** — 360p progressive streams, resume positions, auto-play, ±10 s seeking, draggable progress, a buffering spinner, direct-stream probing, and automatic fallback to a local Invidious proxy when a `googlevideo` URL is rejected.
@@ -85,7 +88,9 @@ The v0.5.2 channel page, top and scrolled:
 flowchart LR
     WATCH["Android smartwatch<br/>Android 8.1+ · no GMS"] --> UI["WatchView<br/>custom Canvas UI"]
     UI --> MAIN["MainActivity<br/>lifecycle · players · pager"]
-    MAIN --> AUTH["GoogleAuth<br/>device-code OAuth"]
+    MAIN --> AUTH["GoogleAuth<br/>device-code flow"]
+    AUTH --> PROXY["Apps Script OAuth proxy<br/>client secret server-side"]
+    PROXY --> GOOGLE["Google OAuth<br/>device + token endpoints"]
     AUTH --> YT["YouTube Data API v3<br/>read-only"]
     MAIN --> INV["Invidious instances<br/>search · metadata · streams"]
     INV --> MEDIA["VideoView / MediaPlayer"]
@@ -96,7 +101,8 @@ flowchart LR
 - **UI** — [`WatchView.java`](wristtube-app/src/com/wristtube/app/WatchView.java) owns every screen: layout, hit testing, momentum scrolling, the three-page pager, and all Canvas drawing. There are no XML layouts.
 - **Playback** — [`MainActivity.java`](wristtube-app/src/com/wristtube/app/MainActivity.java) coordinates `VideoView`/`MediaPlayer`, the audio queue and back/forward stacks, progress persistence, the foreground service, and error recovery. If audio is playing but the first video frame has not rendered after 4.5 s, a watchdog rebuilds the player once at the current position.
 - **Data** — [`Backend.java`](wristtube-app/src/com/wristtube/app/Backend.java) talks to a list of public Invidious instances with fallbacks for search, recommendations, comments, channel data and streams. Direct `googlevideo` URLs are probed first; a failing URL moves to the local proxy path of an instance.
-- **Auth** — [`GoogleAuth.java`](wristtube-app/src/com/wristtube/app/GoogleAuth.java) implements the device authorization grant, token refresh, revocation, and read-only YouTube Data API calls.
+- **Auth** — [`GoogleAuth.java`](wristtube-app/src/com/wristtube/app/GoogleAuth.java) implements the device authorization grant, token refresh, revocation, and read-only YouTube Data API calls. When `assets/oauth_client.json` is present it talks to Google directly (handy for local builds); otherwise it uses `assets/oauth_proxy.json` and sends JSON actions (`start`, `poll`, `refresh`, `revoke`) to the proxy.
+- **OAuth proxy** — a private Google Apps Script Web App holds the client id/secret, validates the shared app key, relays Google's device-code/token responses, and never logs or stores tokens. The public repo ships only the proxy URL + shared key; the client secret exists only in the Apps Script project. Server source: [`backend/apps-script/Code.gs`](backend/apps-script/Code.gs) · deployment notes: [`backend/README.md`](backend/README.md).
 - **Persistence** — [`Prefs.java`](wristtube-app/src/com/wristtube/app/Prefs.java) stores history, local watch later, recent searches, settings, playback positions and OAuth tokens in app-private `SharedPreferences`.
 - **The swipe mystery** — the watch framework replaces `android.R.id.content` with `com.android.internal.widget.SwipeDismissLayout`, which intercepts horizontal swipes and finishes the activity before `onBackPressed` can help. `MainActivity.disableSystemSwipeDismiss()` finds that view and calls `setDismissable(false)` through reflection; after that, the custom pager receives the full-width drags. Back in the details screen is ignored; the top-left arrow is the explicit exit.
 - **Background listening** — [`BackgroundAudioService.java`](wristtube-app/src/com/wristtube/app/BackgroundAudioService.java) is a low-importance foreground service with an ongoing notification. The `MediaPlayer` itself lives in `MainActivity`; the service keeps the process alive while the UI is backgrounded or the screen is off.
@@ -107,17 +113,15 @@ flowchart LR
 
 **Requirements:** Windows 10/11, Python 3.8+, and internet access for the one-time toolchain download. No Android Studio or Gradle is needed.
 
-1. **Configure your own Google OAuth client (optional for building, required for sign-in).**
-   - Create a Google Cloud project and enable **YouTube Data API v3**.
-   - Configure the OAuth consent screen. While the app is in **Testing**, add your Google account under **Test users**.
-   - Create an OAuth client ID of the type **TVs and Limited Input devices**.
-   - Copy the example and fill in the values:
+1. **Google sign-in config (optional for building; works by default with the public proxy).**
+
+   The checked-in `wristtube-app/assets/oauth_proxy.json` points at the WristTube OAuth proxy and lets a fresh source build support Google sign-in. To use **your own** OAuth client directly instead, create a Google Cloud project, enable **YouTube Data API v3**, configure the OAuth consent screen, and create a client ID of type **TVs and Limited Input devices**:
 
      ```powershell
      Copy-Item wristtube-app\assets\oauth_client.example.json wristtube-app\assets\oauth_client.json
      ```
 
-     The real `oauth_client.json` files are git-ignored. Never commit or share them — a built APK contains the same credentials.
+     When `oauth_client.json` is present, direct mode takes priority over the public proxy. That file is git-ignored; never commit or share it — a built APK with direct mode embeds the same credentials.
 
 2. **Set up the toolchain and build.**
 
@@ -129,15 +133,15 @@ flowchart LR
    `setup_env.py` downloads a JDK 17 and Android command-line tools, accepts SDK licenses, and installs Platform 34 and Build-Tools 34.0.0 under `build-env/`. `build_apk.py` compiles resources and Java, dexes, aligns, signs with a local debug key, and writes:
 
    ```text
-   build-env\out\WristTube-v0.5.2-debug.apk
+   build-env\out\WristTube-v0.5.3-debug.apk
    ```
 
-   The build works without an `oauth_client.json`, but Google sign-in will be unavailable until you add one.
+   The build works without any OAuth config (browsing and playback still work). With the checked-in `oauth_proxy.json`, a source build has Google sign-in via the public proxy; with your own `oauth_client.json`, it uses direct OAuth instead.
 
 3. **Install on the watch over ADB.**
 
    ```powershell
-   adb install -r build-env\out\WristTube-v0.5.2-debug.apk
+   adb install -r build-env\out\WristTube-v0.5.3-debug.apk
    adb shell am start -n com.wristtube.app/.MainActivity
    ```
 
@@ -146,7 +150,8 @@ flowchart LR
 ### Privacy and security
 
 - **Scope:** only `https://www.googleapis.com/auth/youtube.readonly`. WristTube never sees your Google password and cannot subscribe, like, comment, upload, or modify your YouTube data.
-- **Local data:** tokens, history, watch-later items, searches and playback positions live in the app's private storage. There is no first-party account system or project-run backend.
+- **Local data:** tokens, history, watch-later items, searches and playback positions live in the app's private storage. There is no first-party account system; the only project-run backend is the OAuth proxy described below.
+- **OAuth proxy:** the Google Apps Script relay receives the device code, refresh token and a shared app key, performs the exchanges with Google using the server-side client secret, and returns Google's JSON response. It does not log or store tokens and does not receive your YouTube password or browsing history. Tokens transit through Google Apps Script infrastructure on their way to the app.
 - **Network:** metadata and streams are fetched from Google APIs, `googlevideo`/`ytimg` hosts, and public Invidious instances. No analytics SDK, advertising network, or telemetry client is bundled.
 - **Permissions:** `INTERNET`, `ACCESS_NETWORK_STATE`, `WAKE_LOCK`, `FOREGROUND_SERVICE`, and `RECORD_AUDIO`. The microphone permission is requested only when you start voice search; keyboard search works without it. (Voice recognition did not return results on the test watch, so the keyboard is the reliable search path.)
 - **Cleartext traffic:** the manifest allows cleartext HTTP because some fallback Invidious instances are HTTP-only. Prefer a trusted network if that matters to you.
@@ -154,20 +159,23 @@ flowchart LR
 
 ### Known limitations
 
-- **OAuth is in Testing mode.** In the original setup only explicitly added test accounts can sign in, and refresh tokens expire after about 7 days. For a fresh build, use your own OAuth client; publish the app to Production if you need other accounts.
+- **OAuth app is in Production but unverified.** Google may show an “unverified app” warning on the consent screen, and the lifetime user cap is 100 until Google verification is complete; `youtube.readonly` is a sensitive scope, so verification is required to remove the cap/warning. If the project is switched back to Testing, only test users can sign in.
+- **OAuth proxy dependency.** The public sign-in flow uses a Google Apps Script backend. If that backend is unavailable, sign-in and token refresh fail; browsing, search and playback via Invidious continue to work without an account. The shared app key in the APK is not confidential; it is only a basic gate for the proxy.
 - **Read-only YouTube integration.** Like toggles only the local button state in this build, Watch Later is stored locally (not YouTube's Watch Later), Subscribe shows a “coming soon” toast, Download is a placeholder, and comments are read-only. Share opens Android's share sheet with a `youtu.be` link.
 - **Public Invidious dependency.** Search, recommendations, streams and comments rely on volunteer-run instances. They may be slow, rate-limited, unavailable, or disappear; the app retries across a built-in list but cannot guarantee them.
 - **Playback limits.** Progressive MP4 streams are capped around 360p; live streams and videos without a progressive stream do not play. The quality setting is a preference only. Audio mode reuses the full MP4, so it does not save bandwidth.
 - **Background listening is minimal.** There is no `MediaSession`, lock-screen UI or notification transport controls. Force-stopping the app or swiping it from recents stops playback, and some watch firmware may suppress the notification.
 - **Device-specific gesture fix.** Disabling `SwipeDismissLayout` by reflection depends on that framework class. If a firmware update removes or renames it, horizontal swipes may again be intercepted.
 - **Black-screen recovery is best-effort.** Disabling the system swipe layout and adding a 4.5 s first-frame watchdog improved first-frame playback on the test watch, but the persistent black-screen case is not conclusively proven fixed. Reproducible reports with the video and steps are welcome.
-- **Audio verification is still open.** Audio-mode previous/next and background listening are implemented and included in v0.5.2, but a dedicated final on-device verification and fresh screenshots of those two features were not completed. The gallery intentionally omits the older audio-page screenshots.
+- **Audio verification is still open.** Audio-mode previous/next and background listening are implemented and included in v0.5.2/v0.5.3, but a dedicated final on-device verification and fresh screenshots of those two features were not completed. The gallery intentionally omits the older audio-page screenshots.
 - **UI language.** The in-app interface is currently Chinese only; this README is bilingual. UI localization is not implemented yet.
 - **Tested on one model so far.** Verified on a 小天才 Z8 (Android 8.1, 320×360, armeabi-v7a). The UI scales to the display, but other brands, aspect ratios and firmware are still untested; reports are welcome. The APK uses a debug signature.
 
 ### Roadmap
 
 - [x] Scrollable, roomier channel page (v0.5.2, on-device verified)
+- [x] Server-side OAuth proxy so the public APK can sign in without carrying the client secret (v0.5.3)
+- [ ] Submit the OAuth app for Google verification (remove the unverified warning and raise the 100-user cap)
 - [ ] Final on-device verification and fresh captures for audio previous/next and background listening
 - [ ] Optional MediaSession / notification playback controls
 - [ ] Real subscribe/like write actions (requires broader OAuth scopes and a redesigned consent flow)
@@ -190,18 +198,20 @@ flowchart LR
 **腕上放映室（WristTube）** 是一款面向**安卓智能手表**的轻量全屏 YouTube 客户端，兼容 **Android 8.1（API 27）及以上**系统，无需 Google 移动服务（GMS）——让较老的安卓手表也能刷 YouTube。界面基于 320×360 虚拟画布绘制并随手表屏幕尺寸缩放；整个 App 用纯 Java 编写，所有界面都靠自定义 Canvas 绘制：不用 AndroidX、不用 Compose、不依赖 GMS。最终安装包约 **2.6 MB**，希望在小手腕上也能顺手好看。
 
 > [!NOTE]
-> **状态：个人自用 Beta，v0.5.2。** 面向 Android 8.1+ 安卓手表，在一台小天才 Z8（armeabi-v7a、320×360）上开发和测试；这是一个业余项目，不是官方 YouTube 客户端。
+> **状态：个人自用 Beta，v0.5.3。** 面向 Android 8.1+ 安卓手表，在一台小天才 Z8（armeabi-v7a、320×360）上开发和测试；这是一个业余项目，不是官方 YouTube 客户端。
 
 > [!IMPORTANT]
-> **仓库里没有放 OAuth 客户端密钥。** 公开 Release 里的 APK 不含作者自己的 Google OAuth 凭据，因此该构建无法使用 Google 登录；浏览、搜索、推荐和播放仍然可用。需要 Google 登录请按[从源码构建](#build-zh)换成你自己的 OAuth 客户端后重新构建。公开源码对应 v0.5.2，仅删去了一条报错文案里的个人邮箱地址。
+> **OAuth 客户端密钥只保存在服务端。** 公开版的 Google 登录通过一个小型 OAuth 代理（Google Apps Script）完成设备码和刷新令牌交换；客户端密钥只存在于这个私有后端，APK 和本仓库都不包含 Google OAuth 凭据。App 使用的代理地址 + 共享 app key 位于 `oauth_proxy.json`；共享 key 只是公开的应用标识，不是机密密钥。
+
+**v0.5.3 新变化：** 公开版可以通过服务端代理使用 Google 登录，下载 APK 后无需自行构建；仓库里的源码也包含同样的代理接入代码。
 
 ### 下载
 
 [**前往 GitHub Releases 下载最新 APK →**](https://github.com/byliew07/WristTube/releases/latest)
 
-- `WristTube-v0.5.2.apk` — 约 2.6 MB，debug 签名，minSdk 27（Android 8.1），无需 GMS。
-- 公开构建**不含 OAuth 凭据**，因此 Google 登录不可用；基于 Invidious 的浏览、搜索、推荐和播放仍可使用。订阅与喜欢的视频需要换成你自己的 OAuth 客户端后从源码构建。
-- 通过 ADB 安装：`adb install -r WristTube-v0.5.2.apk`。
+- `WristTube-v0.5.3.apk` — 约 2.6 MB，debug 签名，minSdk 27（Android 8.1），无需 GMS。
+- 下载后可直接通过腕上放映室 OAuth 代理登录 Google。**注意：** OAuth 应用已发布到 Production，但尚未通过 Google 验证；同意屏幕可能出现“未验证应用”提示，验证完成前全生命周期用户上限为 100 人。
+- 通过 ADB 安装：`adb install -r WristTube-v0.5.3.apk`。不登录也能浏览、搜索、看推荐和播放。
 
 ### 一眼看懂
 
@@ -212,13 +222,14 @@ flowchart LR
 | **测试机型** | 小天才 Z8 · Android 8.1 · 320×360 |
 | **界面** | 100% 自定义 Canvas 绘制 · 深色主题 · 珊瑚橙强调色 |
 | **技术栈** | Java 8 · 仅 Android Framework · 无 AndroidX / Compose / GMS |
-| **包名** | `com.wristtube.app` · v0.5.2（versionCode 17）· debug 签名 |
+| **包名** | `com.wristtube.app` · v0.5.3（versionCode 18）· debug 签名 |
+| **Google 登录** | 设备码 OAuth + Apps Script 代理 · 客户端密钥保存在服务端 |
 | **构建** | Python 调度 → `aapt2` + `javac` + `d8` + `apksigner` |
 
 ### 功能亮点
 
 - ⌚ **为 Android 8.1+ 手表而生**——面向没有 GMS 的较老安卓智能手表，提供完整的 YouTube 客户端；Canvas 界面随屏幕缩放，不绑定某一个品牌或机型。
-- 🔐 **没有 GMS 也能登录 Google**——标准 OAuth 2.0 设备码流程（「TV 和 limited input device」）。手表显示验证码，手机确认授权，App 获得 YouTube 订阅与喜欢的只读权限；令牌保存在本机并自动刷新。
+- 🔐 **没有 GMS 也能登录 Google**——标准 OAuth 2.0 设备码流程（「TV 和 limited input device」）。手表显示验证码，手机确认授权，App 获得 YouTube 订阅与喜欢的只读权限；令牌保存在本机并自动刷新。v0.5.3 的设备码和刷新令牌交换走服务端代理，OAuth 客户端密钥不会打进 APK。
 - ✨ **按你兴趣生成的首页**——用「喜欢」的视频和本机观看历史作种子，从 Invidious 拉取相关推荐，去重后最多 24 条大封面卡片。未登录且没有历史时回退到通用内容。
 - 🧭 **像翻页一样顺手的三页详情**——频道、评论、接下来三页放在自定义 Pager 里：跟手 1:1、相邻页露出、边缘回弹、松手 220ms 吸附。通过反射禁用了手表系统的 `SwipeDismissLayout`，横向滑动完全交给 App。
 - ▶️ **认真处理播放问题**——360p 渐进式 MP4、续播、自动连播、±10 秒、可拖动进度、缓冲转圈、直链探测；`googlevideo` 链接被拒时自动回退到 Invidious 本地代理。
@@ -248,7 +259,9 @@ v0.5.2 的频道页，顶部与下滑后：
 flowchart LR
     WATCH["安卓智能手表<br/>Android 8.1+ · 无需 GMS"] --> UI["WatchView<br/>自定义 Canvas 界面"]
     UI --> MAIN["MainActivity<br/>生命周期 · 播放器 · Pager"]
-    MAIN --> AUTH["GoogleAuth<br/>设备码 OAuth"]
+    MAIN --> AUTH["GoogleAuth<br/>设备码流程"]
+    AUTH --> PROXY["Apps Script OAuth 代理<br/>客户端密钥在服务端"]
+    PROXY --> GOOGLE["Google OAuth<br/>设备码 / 令牌端点"]
     AUTH --> YT["YouTube Data API v3<br/>只读"]
     MAIN --> INV["Invidious 实例<br/>搜索 · 元数据 · 流"]
     INV --> MEDIA["VideoView / MediaPlayer"]
@@ -259,7 +272,8 @@ flowchart LR
 - **界面**——[`WatchView.java`](wristtube-app/src/com/wristtube/app/WatchView.java) 负责全部屏幕：布局、点击区域、惯性滚动、三页 Pager 和所有 Canvas 绘制；没有 XML 布局。
 - **播放**——[`MainActivity.java`](wristtube-app/src/com/wristtube/app/MainActivity.java) 协调 `VideoView`/`MediaPlayer`、音频队列与前进/后退栈、进度保存、前台服务和错误恢复。如果声音已经在播放，但 4.5 秒后还没有首帧渲染，看门狗会在当前位置重建一次播放器。
 - **数据**——[`Backend.java`](wristtube-app/src/com/wristtube/app/Backend.java) 通过一组带故障回退的公共 Invidious 实例获取搜索、推荐、评论、频道数据和音视频流。直链 `googlevideo` 会先探测；失败后改走实例的本地代理。
-- **登录**——[`GoogleAuth.java`](wristtube-app/src/com/wristtube/app/GoogleAuth.java) 实现设备码授权、令牌刷新、撤销和只读 YouTube Data API 调用。
+- **登录**——[`GoogleAuth.java`](wristtube-app/src/com/wristtube/app/GoogleAuth.java) 实现设备码授权、令牌刷新、撤销和只读 YouTube Data API 调用。存在 `assets/oauth_client.json` 时直接访问 Google（方便本地构建）；否则使用 `assets/oauth_proxy.json`，向代理发送 JSON 动作（`start`、`poll`、`refresh`、`revoke`）。
+- **OAuth 代理**——一个私有的 Google Apps Script Web App 持有 client id/secret，校验共享 app key，转发 Google 的设备码/令牌响应，不记录、不存储令牌。公开仓库只包含代理地址 + 共享 key；客户端密钥只存在于 Apps Script 项目里。服务端源码：[`backend/apps-script/Code.gs`](backend/apps-script/Code.gs) · 部署说明：[`backend/README.md`](backend/README.md)。
 - **本地保存**——[`Prefs.java`](wristtube-app/src/com/wristtube/app/Prefs.java) 用 App 私有的 `SharedPreferences` 保存历史、稍后看、最近搜索、设置、播放位置和 OAuth 令牌。
 - **左滑退出之谜**——手表框架把 `android.R.id.content` 换成了 `com.android.internal.widget.SwipeDismissLayout`；它会在 `onBackPressed` 之前拦截横滑并结束 Activity。`MainActivity.disableSystemSwipeDismiss()` 找到该视图并反射调用 `setDismissable(false)`，此后全宽横滑都交给自定义 Pager。详情页里系统返回键会被忽略，左上角箭头才是明确出口。
 - **后台收听**——[`BackgroundAudioService.java`](wristtube-app/src/com/wristtube/app/BackgroundAudioService.java) 是一个低优先级的常驻通知前台服务。`MediaPlayer` 本体仍由 `MainActivity` 持有；服务负责在界面退到后台或息屏时保活进程。
@@ -270,17 +284,15 @@ flowchart LR
 
 **环境要求：** Windows 10/11、Python 3.8+；首次运行工具链脚本需要联网。不需要 Android Studio 或 Gradle。
 
-1. **准备你自己的 Google OAuth 客户端（构建可以不填，但登录需要）。**
-   - 在 Google Cloud 新建项目并启用 **YouTube Data API v3**。
-   - 配置 OAuth 同意屏幕；如果应用仍处于 **Testing**，在 **Test users** 里加入你的 Google 账号。
-   - 新建 OAuth 客户端 ID，类型选 **TVs and Limited Input devices**。
-   - 复制示例文件并填入真实值：
+1. **Google 登录配置（构建可不填；默认即可使用公开代理）。**
+
+   仓库里的 `wristtube-app/assets/oauth_proxy.json` 指向 WristTube 公开 OAuth 代理，因此源码直接构建默认就能使用 Google 登录。若要改用**你自己的** OAuth 客户端直连，请在 Google Cloud 新建项目、启用 **YouTube Data API v3**、配置 OAuth 同意屏幕，并新建 **TVs and Limited Input devices** 类型的客户端 ID：
 
      ```powershell
      Copy-Item wristtube-app\assets\oauth_client.example.json wristtube-app\assets\oauth_client.json
      ```
 
-     真正的 `oauth_client.json` 已被 `.gitignore` 忽略。请不要提交或分享它——构建出的 APK 会包含同样的凭据。
+     存在 `oauth_client.json` 时，直连模式优先于公开代理。该文件已被 `.gitignore` 忽略，请不要提交或分享它——以直连模式构建的 APK 会内嵌同样的凭据。
 
 2. **准备工具链并构建。**
 
@@ -292,15 +304,15 @@ flowchart LR
    `setup_env.py` 会下载 JDK 17 与 Android 命令行工具，接受 SDK 许可，并在 `build-env/` 下安装 Platform 34 和 Build-Tools 34.0.0。`build_apk.py` 负责资源编译、Java 编译、dex、对齐、用本地 debug 密钥签名，最终输出：
 
    ```text
-   build-env\out\WristTube-v0.5.2-debug.apk
+   build-env\out\WristTube-v0.5.3-debug.apk
    ```
 
-   没有 `oauth_client.json` 也能构建，但 Google 登录功能不可用，需补上后才能登录。
+   完全没有任何 OAuth 配置也能构建（浏览、播放仍可用）。有仓库自带的 `oauth_proxy.json` 时，源码构建可通过公开代理登录；放入自己的 `oauth_client.json` 后则改为直连 OAuth。
 
 3. **通过 ADB 安装到手表。**
 
    ```powershell
-   adb install -r build-env\out\WristTube-v0.5.2-debug.apk
+   adb install -r build-env\out\WristTube-v0.5.3-debug.apk
    adb shell am start -n com.wristtube.app/.MainActivity
    ```
 
@@ -309,7 +321,8 @@ flowchart LR
 ### 隐私与安全
 
 - **权限范围：** 仅 `https://www.googleapis.com/auth/youtube.readonly`。腕上放映室看不到你的 Google 密码，也不能订阅、点赞、评论、上传或修改你的 YouTube 数据。
-- **本机数据：** 令牌、历史、稍后看、搜索记录和播放位置都保存在 App 私有存储中；没有自建账号系统，也没有项目自营后端。
+- **本机数据：** 令牌、历史、稍后看、搜索记录和播放位置都保存在 App 私有存储中；没有自建账号系统，唯一的项目自营后端是下述 OAuth 代理。
+- **OAuth 代理：** Google Apps Script 中转服务接收设备码、refresh token 和共享 app key，使用服务端保存的 client secret 向 Google 换取令牌，并把 Google 的 JSON 响应返回给 App。代理不记录、不存储令牌，也不会收到你的 YouTube 密码或浏览历史；令牌在往返 App 的途中会经过 Google Apps Script 基础设施。
 - **网络：** 元数据和流来自 Google API、`googlevideo`/`ytimg` 主机以及公共 Invidious 实例；未内置统计 SDK、广告网络或遥测客户端。
 - **权限：** `INTERNET`、`ACCESS_NETWORK_STATE`、`WAKE_LOCK`、`FOREGROUND_SERVICE`、`RECORD_AUDIO`。麦克风权限只在你启动语音搜索时申请；键盘搜索不需要它。（测试手表上的系统语音识别没有返回结果，实际可靠的是键盘搜索。）
 - **明文流量：** Manifest 允许明文 HTTP，因为部分回退 Invidious 实例只有 HTTP。如果你介意，请只在可信网络下使用。
@@ -317,20 +330,23 @@ flowchart LR
 
 ### 已知限制
 
-- **OAuth 仍在 Testing 模式。** 原始配置只有明确加入测试名单的账号能登录，refresh token 约 7 天过期；自行构建请换成自己的 OAuth 客户端。要让其他账号登录，需要把应用发布到 Production。
+- **OAuth 已发布到 Production，但尚未通过 Google 验证。** Google 同意屏幕可能出现“未验证应用”提示；验证完成前，全生命周期用户上限为 100 人。`youtube.readonly` 属于敏感权限，要通过 Google 验证后才能取消上限/提示。如果项目切回 Testing，则只有测试名单账号能登录。
+- **依赖 OAuth 代理。** 公开版的登录使用 Google Apps Script 后端；如果该后端不可用，登录和令牌刷新会失败，但基于 Invidious 的浏览、搜索和播放在不登录时仍可用。APK 里的共享 app key 不是机密，只是代理的一道基础门槛。
 - **YouTube 集成是只读的。** 当前版本的「喜欢」只切换本地按钮状态，「稍后看」存在本机（不是 YouTube 的稍后看），「订阅」提示后续开放，「下载」是占位功能，评论只读；「分享」会调起 Android 分享面板并附带 `youtu.be` 链接。
 - **依赖公共 Invidious。** 搜索、推荐、流和评论都依赖志愿者运行的实例，可能很慢、被限流、不可用或消失；App 会在内置列表里重试，但无法保证可用。
 - **播放限制。** 渐进式 MP4 基本固定在 360p 左右；直播和没有渐进流的视频无法播放；画质设置目前只保存偏好。音频模式直接复用整段 MP4，因此并不省流量。
 - **后台收听功能较少。** 没有 `MediaSession`、锁屏界面或通知栏播放控制；从多任务划掉或强杀会停止播放；部分手表固件可能限制通知显示。
 - **设备专属手势修复。** 反射禁用 `SwipeDismissLayout` 依赖手表的框架类；如果固件更新后类不存在或改名，横滑可能又会触发系统退出。
 - **黑屏恢复是尽力而为。** 禁用系统滑动布局加上 4.5 秒首帧看门狗，改善了测试设备的起播表现，但持续黑屏是否彻底解决还缺少充分验证。欢迎提供可复现的视频和操作步骤。
-- **音频功能还缺最终实机复验。** 音频页上一首/下一首和后台收听已经实现并包含在 v0.5.2 中，但专门的最终真机验证与新版音频页截图尚未完成；画廊因此故意不放旧版音频页截图。
+- **音频功能还缺最终实机复验。** 音频页上一首/下一首和后台收听已经实现并包含在 v0.5.2 / v0.5.3 中，但专门的最终真机验证与新版音频页截图尚未完成；画廊因此故意不放旧版音频页截图。
 - **界面语言。** App 内界面目前只有中文，本 README 提供中英双语；UI 多语言尚未实现。
 - **目前只在一台机型上验证。** 已在小天才 Z8（Android 8.1、320×360、armeabi-v7a）上实测；界面会随屏幕缩放，但其他品牌、屏幕比例和固件仍未验证，欢迎反馈。APK 使用 debug 签名。
 
 ### 路线图
 
 - [x] 可上下滚动、更宽松的频道页（v0.5.2，真机验证）
+- [x] 服务端 OAuth 代理，让公开 APK 无需携带客户端密钥即可登录（v0.5.3）
+- [ ] 提交 Google OAuth 应用验证（去掉未验证提示并提升 100 用户上限）
 - [ ] 音频上一首/下一首和后台收听的最终真机复验与新版截图
 - [ ] 可选的 MediaSession / 通知栏播放控制
 - [ ] 真正的订阅/点赞写入（需要更广的 OAuth 权限并重新设计授权流程）
