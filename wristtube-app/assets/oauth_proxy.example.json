@@ -1,0 +1,4 @@
+{
+  "proxy_url": "https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec",
+  "proxy_key": "YOUR_SHARED_APP_KEY"
+}
