@@ -1,0 +1,34 @@
+name: Import project files
+
+on:
+  push:
+    paths:
+      - publish.zip
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Expand archive and commit
+        run: |
+          set -euo pipefail
+          test -f publish.zip
+          unzip -q publish.zip -d _import
+          shopt -s dotglob
+          mv _import/* ./
+          rmdir _import
+          rm -f publish.zip
+          rm -rf .github
+          test -f README.md
+          test -f wristtube-app/src/com/wristtube/app/MainActivity.java
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Import WristTube v0.5.2 source and bilingual README"
+          git push origin HEAD:main
