@@ -1,6 +1,6 @@
 # Credits & third-party notices / 致谢与第三方许可
 
-WristTube is a personal, non-commercial hobby project. It is **not affiliated with, endorsed by, or sponsored by Google LLC, YouTube, or 小天才 (XTC)**. Google, YouTube, Google Sans, Material Design, and Material Icons are trademarks or registered trademarks of their respective owners.
+WristTube is a personal, non-commercial hobby project for Android smartwatches. It is **not affiliated with, endorsed by, or sponsored by Google LLC, YouTube, or any watch manufacturer**. Google, YouTube, Google Sans, Material Design, and Material Icons are trademarks or registered trademarks of their respective owners.
 
 ## Fonts and icons / 字体与图标
 
