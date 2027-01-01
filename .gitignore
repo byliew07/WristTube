@@ -1,4 +1,5 @@
-# Local secrets — never commit these
+# Real OAuth credentials — never commit these. oauth_proxy.json is different:
+# it only holds the public proxy URL + shared app key (not the client secret).
 wristtube-app/oauth_client.json
 wristtube-app/assets/oauth_client.json
 
