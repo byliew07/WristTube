@@ -1,5 +1,6 @@
 """Build the WristTube APK without Gradle (aapt2 + javac + d8 + apksigner)."""
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -22,7 +23,10 @@ APP_JAR = BASE / "out" / "app.jar"
 DEX = BASE / "out" / "dex"
 UNSIGNED = OUT / "wristtube-unsigned.apk"
 ALIGNED = OUT / "wristtube-aligned.apk"
-SIGNED = OUT / "WristTube-v0.6.0-debug.apk"
+_manifest = (APP / "AndroidManifest.xml").read_text(encoding="utf-8")
+_version = re.search(r'android:versionName="([^"]+)"', _manifest)
+VERSION_NAME = _version.group(1) if _version else "dev"
+SIGNED = OUT / f"WristTube-v{VERSION_NAME}-debug.apk"
 KEYSTORE = OUT / "debug.keystore"
 
 
