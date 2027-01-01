@@ -8,9 +8,9 @@ WristTube is a personal, non-commercial hobby project for Android smartwatches. 
 |---|---|---|---|
 | **Google Sans Flex** | UI typography in the app and in the README banner | SIL Open Font License 1.1 | `wristtube-app/assets/fonts/GoogleSansFlex.ttf` · [`GoogleSansFlex-OFL.txt`](licenses/GoogleSansFlex-OFL.txt) · [`GoogleSansFlex-TRADEMARKS.md`](licenses/GoogleSansFlex-TRADEMARKS.md) |
 | **Material Icons Round** | Icon glyphs rendered on the Canvas | Apache License 2.0 | `wristtube-app/assets/fonts/MaterialIconsRound.otf` · `wristtube-app/assets/icons/codepoints.txt` · [`MaterialIcons-APACHE-2.0.txt`](licenses/MaterialIcons-APACHE-2.0.txt) |
-| **Noto Sans SC** | Chinese typography in documentation artwork only (not shipped in the APK) | SIL Open Font License 1.1 | Generated banner and gallery images only |
+| **Noto Sans SC** | Bundled Chinese default font in the app (subset: GB2312 + common Traditional Chinese + UI punctuation) and documentation artwork | SIL Open Font License 1.1 | `wristtube-app/assets/fonts/NotoSansSC-UI-VF.ttf` · `wristtube-app/assets/licenses/NotoSansSC-OFL.txt` · [`NotoSansSC-OFL.txt`](licenses/NotoSansSC-OFL.txt) · generated banner and gallery images |
 
-Google Sans Flex is redistributed under the SIL Open Font License 1.1; the copyright notice, license text, and trademark note are included under `docs/licenses/`. Material Icons Round is redistributed under the Apache License 2.0; the full license text is included under `docs/licenses/`.
+Google Sans Flex and Noto Sans SC are redistributed under the SIL Open Font License 1.1; their copyright notices and license texts are included under `docs/licenses/` and in the app's `assets/licenses/` folder. Material Icons Round is redistributed under the Apache License 2.0; the full license text is included under `docs/licenses/`.
 
 ## Photography / 占位图片
 
