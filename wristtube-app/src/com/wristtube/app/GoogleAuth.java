@@ -146,18 +146,18 @@ public class GoogleAuth {
 
     // ------------------------------------------------------------------ device code flow
     public DeviceStart startDeviceFlow() throws Exception {
-        if (!isConfigured()) throw new Exception("登录配置缺失");
+        if (!isConfigured()) throw new Exception(I18n.t("登录配置缺失", "Sign-in isn't configured"));
         JSONObject o;
         if (directConfigured()) {
             Map<String, String> p = new HashMap<>();
             p.put("client_id", clientId);
             p.put("scope", SCOPE);
             Resp r = formPost(DEVICE_CODE_URL, p);
-            if (r.code != 200) throw new Exception("无法开始 Google 登录，请稍后重试");
+            if (r.code != 200) throw new Exception(I18n.t("无法开始 Google 登录，请稍后重试", "Couldn't start Google sign-in. Try again later."));
             o = new JSONObject(r.body);
         } else {
             o = proxyPost("start", null, null);
-            if (o.has("error")) throw new Exception("无法开始 Google 登录，请稍后重试");
+            if (o.has("error")) throw new Exception(I18n.t("无法开始 Google 登录，请稍后重试", "Couldn't start Google sign-in. Try again later."));
         }
         DeviceStart d = new DeviceStart();
         d.deviceCode = o.optString("device_code", "");
@@ -166,7 +166,7 @@ public class GoogleAuth {
         if (url.length() > 0) d.verificationUrl = url;
         d.expiresIn = o.optInt("expires_in", 1800);
         d.interval = Math.max(5, o.optInt("interval", 5));
-        if (d.deviceCode.length() == 0 || d.userCode.length() == 0) throw new Exception("Google 未返回登录验证码");
+        if (d.deviceCode.length() == 0 || d.userCode.length() == 0) throw new Exception(I18n.t("Google 未返回登录验证码", "Google didn't return a sign-in code"));
         return d;
     }
 
@@ -215,32 +215,32 @@ public class GoogleAuth {
             }
             if ("access_denied".equals(err)) {
                 out.state = PollResult.ERROR;
-                out.error = "授权被拒绝（请确认该 Google 账号可使用此应用）";
+                out.error = I18n.t("授权被拒绝（请确认该 Google 账号可使用此应用）", "Access denied (check that this Google Account can use this app)");
                 return out;
             }
             if ("expired_token".equals(err)) {
                 out.state = PollResult.ERROR;
-                out.error = "验证码已过期，请重新获取";
+                out.error = I18n.t("验证码已过期，请重新获取", "Code expired. Get a new code.");
                 return out;
             }
             if ("invalid_client_key".equals(err) || "invalid_client".equals(err)
                     || "unauthorized_client".equals(err)) {
                 out.state = PollResult.ERROR;
-                out.error = "登录服务配置错误，请更新应用或稍后重试";
+                out.error = I18n.t("登录服务配置错误，请更新应用或稍后重试", "Sign-in service misconfigured. Update the app or try again later.");
                 return out;
             }
             if ("proxy_error".equals(err) || "proxy_upstream_error".equals(err)
                     || "proxy_http".equals(err) || "proxy_bad_response".equals(err)) {
                 out.state = PollResult.ERROR;
-                out.error = "登录服务暂时不可用，请稍后重试";
+                out.error = I18n.t("登录服务暂时不可用，请稍后重试", "Sign-in service unavailable. Try again later.");
                 return out;
             }
             out.state = PollResult.ERROR;
-            out.error = "Google 登录失败" + (err.length() > 0 ? "（" + err + "）" : "");
+            out.error = I18n.t("Google 登录失败", "Google sign-in failed") + (err.length() > 0 ? I18n.t("（", " (") + err + I18n.t("）", ")") : "");
             return out;
         } catch (Exception e) {
             out.state = PollResult.ERROR;
-            out.error = "网络错误，请稍后重试";
+            out.error = I18n.t("网络错误，请稍后重试", "Network error. Try again later.");
             return out;
         }
     }
@@ -349,10 +349,28 @@ public class GoogleAuth {
                 }));
             }
             ArrayList<String[]> all = new ArrayList<>();
-            for (Future<ArrayList<String[]>> f : futures) {
+            long deadline = System.currentTimeMillis() + 15_000L;
+            int next = 0;
+            for (; next < futures.size(); next++) {
+                long left = deadline - System.currentTimeMillis();
+                if (left <= 0) break;
+                Future<ArrayList<String[]>> f = futures.get(next);
                 try {
-                    all.addAll(f.get(18, TimeUnit.SECONDS));
+                    all.addAll(f.get(left, TimeUnit.MILLISECONDS));
+                } catch (java.util.concurrent.TimeoutException e) {
+                    break;
                 } catch (Exception ignored) {
+                }
+            }
+            // Keep results from channels that already finished even if one slow
+            // playlist used up the remaining budget.
+            for (int i = next; i < futures.size(); i++) {
+                Future<ArrayList<String[]>> f = futures.get(i);
+                if (f.isDone() && !f.isCancelled()) {
+                    try {
+                        all.addAll(f.get());
+                    } catch (Exception ignored) {
+                    }
                 }
             }
             Collections.sort(all, new Comparator<String[]>() {
@@ -456,16 +474,16 @@ public class GoogleAuth {
             f.setTimeZone(TimeZone.getTimeZone("UTC"));
             Date d = f.parse(s);
             long sec = Math.max(0, (System.currentTimeMillis() - d.getTime()) / 1000L);
-            if (sec < 60) return "刚刚";
+            if (sec < 60) return I18n.t("刚刚", "Just now");
             long min = sec / 60;
-            if (min < 60) return min + "分钟前";
+            if (min < 60) return min + I18n.t("分钟前", "m ago");
             long hours = min / 60;
-            if (hours < 24) return hours + "小时前";
+            if (hours < 24) return hours + I18n.t("小时前", "h ago");
             long days = hours / 24;
-            if (days < 30) return days + "天前";
+            if (days < 30) return days + I18n.t("天前", "d ago");
             long months = days / 30;
-            if (months < 12) return months + "个月前";
-            return (months / 12) + "年前";
+            if (months < 12) return months + I18n.t("个月前", "mo ago");
+            return (months / 12) + I18n.t("年前", "y ago");
         } catch (Throwable t) {
             return "";
         }
@@ -479,7 +497,7 @@ public class GoogleAuth {
             long now = System.currentTimeMillis();
             if (tok.length() > 0 && exp > now + 60000L) return tok;
             String refresh = prefs.googleRefresh();
-            if (refresh.length() == 0) throw new Exception("请先登录 Google 账号");
+            if (refresh.length() == 0) throw new Exception(I18n.t("请先登录 Google 账号", "Sign in with your Google Account first"));
             JSONObject o;
             if (directConfigured()) {
                 Map<String, String> p = new HashMap<>();
@@ -494,14 +512,14 @@ public class GoogleAuth {
                     o = new JSONObject();
                 }
                 if (r.code != 200 && o.length() == 0) {
-                    throw new Exception("登录服务暂时不可用，请稍后重试");
+                    throw new Exception(I18n.t("登录服务暂时不可用，请稍后重试", "Sign-in service unavailable. Try again later."));
                 }
             } else {
                 o = proxyPost("refresh", "refresh_token", refresh);
                 String err = o.optString("error", "");
                 if ("proxy_error".equals(err) || "proxy_upstream_error".equals(err)
                         || "proxy_http".equals(err) || "proxy_bad_response".equals(err)) {
-                    throw new Exception("登录服务暂时不可用，请稍后重试");
+                    throw new Exception(I18n.t("登录服务暂时不可用，请稍后重试", "Sign-in service unavailable. Try again later."));
                 }
             }
             String at = o.optString("access_token", "");
@@ -512,7 +530,7 @@ public class GoogleAuth {
                 return at;
             }
             prefs.clearGoogleSession();
-            throw new Exception("登录已过期，请重新登录");
+            throw new Exception(I18n.t("登录已过期，请重新登录", "Session expired. Sign in again."));
         }
     }
 
@@ -539,25 +557,25 @@ public class GoogleAuth {
                     continue;
                 }
                 if (code == 403) {
-                    if (body.contains("quotaExceeded")) throw new Exception("YouTube 今日配额已用完，请明天再试");
+                    if (body.contains("quotaExceeded")) throw new Exception(I18n.t("YouTube 今日配额已用完，请明天再试", "YouTube's daily quota is used up. Try again tomorrow."));
                     if (body.contains("insufficientPermissions") || "insufficientPermissions".equals(err)) {
                         prefs.clearGoogleSession();
-                        throw new Exception("登录权限不足，请重新登录");
+                        throw new Exception(I18n.t("登录权限不足，请重新登录", "Insufficient permissions. Sign in again."));
                     }
-                    throw new Exception("Google 拒绝访问（可能未获授权或配额不足）");
+                    throw new Exception(I18n.t("Google 拒绝访问（可能未获授权或配额不足）", "Google denied access (permission or quota)"));
                 }
                 if (code == 400 && "invalid_grant".equals(err)) {
                     prefs.clearGoogleSession();
-                    throw new Exception("登录已过期，请重新登录");
+                    throw new Exception(I18n.t("登录已过期，请重新登录", "Session expired. Sign in again."));
                 }
-                throw new Exception("Google 请求失败（" + code + "）");
+                throw new Exception(I18n.t("Google 请求失败（", "Google request failed (") + code + I18n.t("）", ")"));
             } catch (java.net.SocketTimeoutException | java.net.UnknownHostException | java.net.ConnectException e) {
-                throw new Exception("网络不可用，请检查网络后重试");
+                throw new Exception(I18n.t("网络不可用，请检查网络后重试", "Network unavailable. Check your connection."));
             } finally {
                 if (conn != null) conn.disconnect();
             }
         }
-        throw new Exception("登录已过期，请重新登录");
+        throw new Exception(I18n.t("登录已过期，请重新登录", "Session expired. Sign in again."));
     }
 
     /**
@@ -601,7 +619,7 @@ public class GoogleAuth {
                 return err;
             }
         } catch (java.net.SocketTimeoutException | java.net.UnknownHostException | java.net.ConnectException e) {
-            throw new Exception("网络不可用，请检查网络后重试");
+            throw new Exception(I18n.t("网络不可用，请检查网络后重试", "Network unavailable. Check your connection."));
         } finally {
             if (conn != null) conn.disconnect();
         }

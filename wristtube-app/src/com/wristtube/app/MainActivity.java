@@ -5,9 +5,11 @@ import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -17,6 +19,8 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
+import android.net.ConnectivityManager;
+import android.net.NetworkInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -50,6 +54,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
 
 public class MainActivity extends Activity {
@@ -90,6 +95,59 @@ public class MainActivity extends Activity {
     private boolean uiActive = false;
     private boolean pendingVoiceAfterPermission = false;
     private volatile boolean activityDestroyed = false;
+
+    private static WeakReference<MainActivity> activeRef;
+    private AudioManager audioManager;
+    private boolean hasAudioFocus = false;
+    private boolean resumeAfterFocusGain = false;
+    private boolean noisyReceiverRegistered = false;
+    private boolean backgroundServiceStartPending = false;
+    private boolean backgroundServiceStopPending = false;
+
+    private final BroadcastReceiver noisyReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null || !AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) return;
+            handler.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (activityDestroyed) return;
+                    resumeAfterFocusGain = false;
+                    if (isMediaPlaying()) pauseForInterruption();
+                    abandonAudioFocus();
+                }
+            });
+        }
+    };
+
+    private final AudioManager.OnAudioFocusChangeListener audioFocusListener = new AudioManager.OnAudioFocusChangeListener() {
+        @Override
+        public void onAudioFocusChange(final int focusChange) {
+            handler.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (activityDestroyed) return;
+                    if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
+                        hasAudioFocus = true;
+                        if (resumeAfterFocusGain) {
+                            resumeAfterFocusGain = false;
+                            resumeMediaAfterInterruption();
+                        }
+                    } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+                        hasAudioFocus = false;
+                        resumeAfterFocusGain = false;
+                        pauseForInterruption();
+                    } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+                            || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+                        if (isMediaPlaying()) {
+                            resumeAfterFocusGain = true;
+                            pauseForInterruption();
+                        }
+                    }
+                }
+            });
+        }
+    };
 
     /**
      * If audio starts but no video frame ever arrives, the surface is stuck
@@ -135,6 +193,11 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         Log.i("WTLifecycle", "onCreate");
         prefs = new Prefs(this);
+        activeRef = new WeakReference<>(this);
+        audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
+        registerNoisyReceiver();
+        I18n.init(this);
+        Backend.setQualityPreference(prefs.quality());
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         applyImmersive();
 
@@ -286,11 +349,12 @@ public class MainActivity extends Activity {
                     }
                 });
                 try {
+                    requestAudioFocusIfNeeded();
                     if (pendingStartMs > 0) videoView.seekTo((int) pendingStartMs);
                     videoView.start();
                 } catch (Throwable t) {
                     playback.error = true;
-                    playback.errorMsg = "播放启动失败";
+                    playback.errorMsg = I18n.t("播放启动失败", "Couldn't start playback");
                     playback.playing = false;
                     setVideoSurfaceVisible(false);
                 }
@@ -315,6 +379,7 @@ public class MainActivity extends Activity {
                 spinnerUntilMs = 0;
                 handler.removeCallbacks(frameWatchdog);
                 setWakeLock(false);
+                abandonAudioFocus();
                 syncBufferingOverlay();
                 watch.invalidate();
                 maybeAutoPlay(playback.video);
@@ -340,18 +405,20 @@ public class MainActivity extends Activity {
                     playback.error = false;
                     playback.errorMsg = "";
                     setVideoSurfaceVisible(false);
+                    abandonAudioFocus();
                     syncBufferingOverlay();
                     watch.invalidate();
                     retryWithLocalProxy(playback.video, false, pos);
                     return true;
                 }
                 playback.error = true;
-                playback.errorMsg = "视频播放失败（" + what + "/" + extra + "）";
+                playback.errorMsg = I18n.t("视频播放失败（", "Video playback failed (") + what + "/" + extra + I18n.t("）", ")");
                 playback.playing = false;
                 playback.prepared = false;
                 playback.buffering = false;
                 spinnerUntilMs = 0;
                 setVideoSurfaceVisible(false);
+                abandonAudioFocus();
                 syncBufferingOverlay();
                 watch.invalidate();
                 return true;
@@ -460,7 +527,157 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Advance to the next video after a short pause when "自动连播" is enabled. */
+    private boolean wifiOnlyBlocked() {
+        if (prefs == null || !prefs.wifiOnly()) return false;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            NetworkInfo ni = cm == null ? null : cm.getActiveNetworkInfo();
+            return ni == null || !ni.isConnected() || ni.getType() != ConnectivityManager.TYPE_WIFI;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private void registerNoisyReceiver() {
+        try {
+            IntentFilter filter = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(noisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(noisyReceiver, filter);
+            }
+            noisyReceiverRegistered = true;
+        } catch (Throwable t) {
+            noisyReceiverRegistered = false;
+            Log.w("WTPlayer", "becoming-noisy receiver failed: " + t);
+        }
+    }
+
+    private void unregisterNoisyReceiver() {
+        if (!noisyReceiverRegistered) return;
+        try {
+            unregisterReceiver(noisyReceiver);
+        } catch (Throwable ignored) {
+        }
+        noisyReceiverRegistered = false;
+    }
+
+    private void requestAudioFocusIfNeeded() {
+        if (hasAudioFocus) return;
+        if (audioManager == null) audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (audioManager == null) return;
+        try {
+            int result = audioManager.requestAudioFocus(audioFocusListener, AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN);
+            hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+        } catch (Throwable t) {
+            hasAudioFocus = false;
+        }
+    }
+
+    private void abandonAudioFocus() {
+        if (audioManager == null) audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (audioManager != null && hasAudioFocus) {
+            try {
+                audioManager.abandonAudioFocus(audioFocusListener);
+            } catch (Throwable ignored) {
+            }
+        }
+        hasAudioFocus = false;
+        resumeAfterFocusGain = false;
+    }
+
+    private boolean isMediaPlaying() {
+        if (playback == null || !playback.infoLoaded) return false;
+        try {
+            if (playback.audioOnly) return audioPlayer != null && audioPlayer.isPlaying();
+            return videoView != null && !playback.audioOnly && videoView.isPlaying();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Pause current audio/video without changing queues or releases. */
+    private void pauseForInterruption() {
+        if (playback == null) return;
+        if (playback.audioOnly) {
+            boolean wasPlaying = false;
+            try {
+                wasPlaying = audioPlayer != null && audioPlayer.isPlaying();
+                if (wasPlaying) audioPlayer.pause();
+            } catch (Throwable ignored) {
+            }
+            if (wasPlaying) {
+                playback.playing = false;
+                setWakeLock(false);
+                if (prefs.backgroundPlay()) refreshBackgroundListenService();
+            }
+        } else {
+            boolean wasPlaying = false;
+            try {
+                wasPlaying = videoView != null && videoView.isPlaying();
+                if (wasPlaying) videoView.pause();
+            } catch (Throwable ignored) {
+            }
+            if (wasPlaying) {
+                playback.playing = false;
+                setWakeLock(false);
+            }
+        }
+        if (watch != null) watch.invalidate();
+    }
+
+    private void resumeMediaAfterInterruption() {
+        if (playback == null || playback.error || !playback.prepared || playback.completed) return;
+        try {
+            if (playback.audioOnly) {
+                if (audioPlayer != null && !audioPlayer.isPlaying()) {
+                    audioPlayer.start();
+                    playback.playing = true;
+                    setWakeLock(true);
+                    if (prefs.backgroundPlay()) refreshBackgroundListenService();
+                }
+            } else if (videoView != null && !videoView.isPlaying()) {
+                videoView.start();
+                playback.playing = true;
+            }
+        } catch (Throwable ignored) {
+        }
+        if (watch != null) watch.invalidate();
+    }
+
+    public static void dispatchMediaAction(final String action) {
+        final MainActivity a = activeRef == null ? null : activeRef.get();
+        if (a == null) return;
+        a.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (!a.activityDestroyed) a.handleMediaAction(action);
+            }
+        });
+    }
+
+    private void handleMediaAction(String action) {
+        if (playback == null || !playback.audioOnly || action == null) return;
+        if ("next".equals(action)) {
+            playNextTrack();
+        } else if ("prev".equals(action)) {
+            playPreviousTrack();
+        } else if ("pause".equals(action)) {
+            if (isMediaPlaying()) togglePlayPause();
+        } else if ("play".equals(action)) {
+            if (!isMediaPlaying() && playback.infoLoaded && !playback.error && playback.prepared) {
+                togglePlayPause();
+            }
+        } else if ("toggle".equals(action)) {
+            togglePlayPause();
+        } else if ("stop".equals(action)) {
+            if (isMediaPlaying()) togglePlayPause();
+            stopBackgroundListenService();
+        }
+    }
+
+    /** Advance to the next video after a short pause when autoplay is enabled. */
     private void maybeAutoPlay(final Video current) {
         if (prefs == null || !prefs.autoPlay() || watch == null || current == null) return;
         handler.postDelayed(new Runnable() {
@@ -471,7 +688,7 @@ public class MainActivity extends Activity {
                 if (!playback.completed || playback.error) return;
                 Video next = watch.nextAfter(current);
                 if (next == null) return;
-                toast("自动连播：" + next.title);
+                toast(I18n.t("自动连播：", "Autoplay: ") + next.title);
                 boolean keepAudio = playback != null && playback.audioOnly;
                 switchToTrack(next, keepAudio, false);
             }
@@ -512,11 +729,12 @@ public class MainActivity extends Activity {
             playback.playing = false;
             playback.buffering = false;
             spinnerUntilMs = 0;
+            abandonAudioFocus();
             syncBufferingOverlay();
             if (watch != null) watch.invalidate();
         }
         // Audio mode can keep playing in the background only when the user
-        // enabled "音频后台播放"; otherwise pause it when leaving the app.
+        // enabled background play; otherwise pause it when leaving the app.
         if (playback != null && playback.audioOnly && playback.playing && !prefs.backgroundPlay()) {
             try {
                 if (audioPlayer != null && playback.prepared) audioPlayer.pause();
@@ -525,6 +743,7 @@ public class MainActivity extends Activity {
             playback.playing = false;
             playback.buffering = false;
             setWakeLock(false);
+            abandonAudioFocus();
             stopBackgroundListenService();
             if (watch != null) watch.invalidate();
         }
@@ -551,6 +770,9 @@ public class MainActivity extends Activity {
         saveCurrentPosition();
         handler.removeCallbacks(tick);
         handler.removeCallbacksAndMessages(null);
+        unregisterNoisyReceiver();
+        abandonAudioFocus();
+        if (activeRef != null && activeRef.get() == this) activeRef = null;
         releasePlayers();
         io.shutdownNow();
         if (watch != null) watch.shutdown();
@@ -598,6 +820,7 @@ public class MainActivity extends Activity {
     }
 
     private void releaseAudioPlayer() {
+        abandonAudioFocus();
         stopBackgroundListenService();
         setWakeLock(false);
         if (audioPlayer != null) {
@@ -621,27 +844,120 @@ public class MainActivity extends Activity {
             if (playback != null && playback.audioOnly && playback.playing) {
                 startBackgroundListenService();
             }
-            toast("后台收听已开启：离开应用或息屏后继续播放");
+            toast(I18n.t("后台收听已开启：离开应用或息屏后继续播放", "Background play on: keeps playing when you leave or turn off the screen"));
         } else {
             stopBackgroundListenService();
-            toast("后台收听已关闭");
+            toast(I18n.t("后台收听已关闭", "Background play off"));
         }
         if (watch != null) watch.invalidate();
     }
 
+    public void toggleLanguage() {
+        I18n.setEnglish(this, !I18n.isEnglish());
+        if (watch != null) watch.onLanguageChanged();
+        refreshBackgroundListenService();
+        if (watch != null) watch.invalidate();
+    }
+
     private void startBackgroundListenService() {
-        if (prefs == null || !prefs.backgroundPlay() || playback == null || playback.video == null) return;
+        refreshBackgroundListenService();
+    }
+
+    /**
+     * Polls until an in-flight startForegroundService() request has turned into
+     * a real foreground notification, then stops the service. Stopping it
+     * earlier makes Android throw RemoteServiceException because the service
+     * never reached startForeground().
+     */
+    private final Runnable backgroundServiceStopRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (BackgroundAudioService.isForegroundReady()) {
+                backgroundServiceStartPending = false;
+                backgroundServiceStopPending = false;
+                stopBackgroundServiceNow();
+            } else if (backgroundServiceStartPending) {
+                backgroundServiceStopPending = true;
+                handler.postDelayed(this, 120);
+            } else {
+                backgroundServiceStopPending = false;
+                stopBackgroundServiceNow();
+            }
+        }
+    };
+
+    /** Called from BackgroundAudioService.onDestroy() on the main thread. */
+    public static void onBackgroundServiceGone() {
+        final MainActivity a = activeRef == null ? null : activeRef.get();
+        if (a == null) return;
+        a.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                a.handler.removeCallbacks(a.backgroundServiceStopRunnable);
+                a.backgroundServiceStartPending = false;
+                a.backgroundServiceStopPending = false;
+            }
+        });
+    }
+
+    /**
+     * Send the current audio session state to BackgroundAudioService. This both
+     * starts it (when needed) and refreshes the MediaSession / notification
+     * metadata and play-pause action without dropping the foreground service.
+     */
+    private void refreshBackgroundListenService() {
+        if (prefs == null || !prefs.backgroundPlay() || playback == null
+                || playback.video == null || !playback.audioOnly) return;
         try {
+            handler.removeCallbacks(backgroundServiceStopRunnable);
+            backgroundServiceStopPending = false;
             Intent i = new Intent(this, BackgroundAudioService.class);
-            i.putExtra("title", playback.video.title + " · " + playback.video.author);
-            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
-            else startService(i);
+            i.putExtra("title", playback.video.title);
+            i.putExtra("artist", playback.video.author);
+            i.putExtra("playing", playback.playing);
+            i.putExtra("durationMs", playback.durationMs);
+            if (BackgroundAudioService.isForegroundReady()) {
+                // Already promoted. startService() refreshes metadata and the
+                // play/pause action without creating a new startForeground
+                // obligation.
+                backgroundServiceStartPending = false;
+                startService(i);
+            } else if (backgroundServiceStartPending) {
+                // A startForegroundService() request is still in flight; let
+                // the service promote itself once instead of queueing another
+                // startForegroundService() request.
+                startService(i);
+            } else {
+                backgroundServiceStartPending = true;
+                if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
+                else startService(i);
+            }
         } catch (Throwable t) {
+            backgroundServiceStartPending = false;
             Log.w("WTPlayer", "background listen service start failed: " + t);
         }
     }
 
     private void stopBackgroundListenService() {
+        handler.removeCallbacks(backgroundServiceStopRunnable);
+        if (BackgroundAudioService.isForegroundReady()) {
+            backgroundServiceStartPending = false;
+            backgroundServiceStopPending = false;
+            stopBackgroundServiceNow();
+            return;
+        }
+        if (backgroundServiceStartPending) {
+            // Never stop a service between startForegroundService() and its
+            // startForeground() call. Defer the stop until it is promoted.
+            backgroundServiceStopPending = true;
+            handler.postDelayed(backgroundServiceStopRunnable, 100);
+            return;
+        }
+        backgroundServiceStopPending = false;
+        stopBackgroundServiceNow();
+    }
+
+    private void stopBackgroundServiceNow() {
         try {
             stopService(new Intent(this, BackgroundAudioService.class));
         } catch (Throwable ignored) {
@@ -649,6 +965,7 @@ public class MainActivity extends Activity {
     }
 
     private void releaseVideo() {
+        abandonAudioFocus();
         handler.removeCallbacks(frameWatchdog);
         spinnerUntilMs = 0;
         try {
@@ -752,7 +1069,7 @@ public class MainActivity extends Activity {
         playVideoInternal(v, playerReturnScreen, resumePositionFor(v), audioMode);
     }
 
-    /** "下一首" from the audio page (keeps audio listening mode). */
+    /** Next track from the audio page (keeps audio listening mode). */
     public void playNextTrack() {
         if (playback == null || playback.video == null) return;
         Video cur = playback.video;
@@ -768,13 +1085,13 @@ public class MainActivity extends Activity {
         }
         if (next == null) next = watch.nextAfter(cur);
         if (next == null) {
-            toast("已经是最后一首");
+            toast(I18n.t("已经是最后一首", "This is the last track"));
             return;
         }
         switchToTrack(next, true, viaForward);
     }
 
-    /** "上一首" from the audio page (keeps audio listening mode). */
+    /** Previous track from the audio page (keeps audio listening mode). */
     public void playPreviousTrack() {
         if (playback == null || playback.video == null) return;
         Video cur = playback.video;
@@ -788,7 +1105,7 @@ public class MainActivity extends Activity {
         }
         if (prev == null) prev = watch.previousBefore(cur);
         if (prev == null) {
-            toast("已经是第一首");
+            toast(I18n.t("已经是第一首", "This is the first track"));
             return;
         }
         trackForwardStack.add(cur);
@@ -801,6 +1118,10 @@ public class MainActivity extends Activity {
     }
 
     private void playVideoInternal(final Video v, int returnScreen, long startMs, boolean audioMode) {
+        if (wifiOnlyBlocked()) {
+            toast(I18n.t("已开启「仅 Wi-Fi 播放」，当前不是 Wi-Fi 网络", "Wi-Fi only is on — connect to Wi-Fi to play"));
+            return;
+        }
         if (playback != null && playback.video != null && playback.infoLoaded) {
             long cur = currentPosition();
             if (cur > 3000) prefs.savePosition(playback.video.id, cur);
@@ -855,7 +1176,7 @@ public class MainActivity extends Activity {
                             playback.infoLoading = false;
                             playback.infoLoaded = false;
                             playback.error = true;
-                            playback.errorMsg = e.getMessage() == null ? "视频加载失败" : e.getMessage();
+                            playback.errorMsg = e.getMessage() == null ? I18n.t("视频加载失败", "Couldn't load video") : e.getMessage();
                             playback.playing = false;
                             playback.buffering = false;
                             setVideoSurfaceVisible(false);
@@ -893,7 +1214,7 @@ public class MainActivity extends Activity {
         Video v = playback.video;
         if (v.videoUrl == null || v.videoUrl.length() == 0) {
             playback.error = true;
-            playback.errorMsg = "没有可播放的视频流";
+            playback.errorMsg = I18n.t("没有可播放的视频流", "No playable video stream");
             playback.infoLoading = false;
             playback.playing = false;
             playback.buffering = false;
@@ -922,7 +1243,7 @@ public class MainActivity extends Activity {
             videoView.setVideoPath(v.videoUrl);
         } catch (Throwable t) {
             playback.error = true;
-            playback.errorMsg = "播放地址无效";
+            playback.errorMsg = I18n.t("播放地址无效", "Invalid playback URL");
             playback.buffering = false;
             setVideoSurfaceVisible(false);
         }
@@ -941,7 +1262,7 @@ public class MainActivity extends Activity {
         final String url = (v.videoUrl != null && v.videoUrl.length() > 0) ? v.videoUrl : v.audioUrl;
         if (url == null || url.length() == 0) {
             playback.error = true;
-            playback.errorMsg = "没有可用的音频流";
+            playback.errorMsg = I18n.t("没有可用的音频流", "No audio stream available");
             playback.playing = false;
             playback.buffering = false;
             watch.invalidate();
@@ -984,11 +1305,12 @@ public class MainActivity extends Activity {
                     int d = m.getDuration();
                     if (d > 0) playback.durationMs = d;
                     try {
+                        requestAudioFocusIfNeeded();
                         if (pendingStartMs > 0) m.seekTo((int) pendingStartMs);
                         m.start();
                     } catch (Throwable t) {
                         playback.error = true;
-                        playback.errorMsg = "音频播放启动失败";
+                        playback.errorMsg = I18n.t("音频播放启动失败", "Couldn't start audio playback");
                         playback.playing = false;
                     }
                     setWakeLock(true);
@@ -1006,6 +1328,7 @@ public class MainActivity extends Activity {
                     playback.completed = true;
                     playback.positionMs = playback.durationMs;
                     setWakeLock(false);
+                    abandonAudioFocus();
                     stopBackgroundListenService();
                     watch.invalidate();
                     maybeAutoPlay(playback.video);
@@ -1030,16 +1353,18 @@ public class MainActivity extends Activity {
                         playback.error = false;
                         playback.errorMsg = "";
                         setWakeLock(false);
+                        abandonAudioFocus();
                         watch.invalidate();
                         retryWithLocalProxy(playback.video, true, pos);
                         return true;
                     }
                     playback.error = true;
-                    playback.errorMsg = "音频播放失败（" + what + "/" + extra + "）";
+                    playback.errorMsg = I18n.t("音频播放失败（", "Audio playback failed (") + what + "/" + extra + I18n.t("）", ")");
                     playback.playing = false;
                     playback.prepared = false;
                     playback.buffering = false;
                     setWakeLock(false);
+                    abandonAudioFocus();
                     stopBackgroundListenService();
                     watch.invalidate();
                     return true;
@@ -1049,11 +1374,12 @@ public class MainActivity extends Activity {
             mp.prepareAsync();
         } catch (Throwable t) {
             playback.error = true;
-            playback.errorMsg = "音频加载失败";
+            playback.errorMsg = I18n.t("音频加载失败", "Couldn't load audio");
             playback.playing = false;
             playback.buffering = false;
             playback.prepared = false;
             setWakeLock(false);
+            abandonAudioFocus();
             stopBackgroundListenService();
         }
         watch.invalidate();
@@ -1085,12 +1411,15 @@ public class MainActivity extends Activity {
                     audioPlayer.pause();
                     playback.playing = false;
                     setWakeLock(false);
-                    stopBackgroundListenService();
+                    abandonAudioFocus();
+                    if (prefs.backgroundPlay()) refreshBackgroundListenService();
+                    else stopBackgroundListenService();
                 } else {
+                    requestAudioFocusIfNeeded();
                     audioPlayer.start();
                     playback.playing = true;
                     setWakeLock(true);
-                    if (prefs.backgroundPlay()) startBackgroundListenService();
+                    if (prefs.backgroundPlay()) refreshBackgroundListenService();
                 }
             } catch (Throwable ignored) {
             }
@@ -1107,7 +1436,9 @@ public class MainActivity extends Activity {
                 if (videoView.isPlaying()) {
                     videoView.pause();
                     playback.playing = false;
+                    abandonAudioFocus();
                 } else {
+                    requestAudioFocusIfNeeded();
                     videoView.start();
                     playback.playing = true;
                 }
@@ -1132,7 +1463,7 @@ public class MainActivity extends Activity {
     /** Direct googlevideo URLs occasionally return 403 (e.g. some Topic/music videos);
      *  retry through the Invidious instance's local proxy stream. */
     private void retryWithLocalProxy(final Video v, final boolean audioOnly, final long pos) {
-        toast("直连播放失败，正在切换线路重试…");
+        toast(I18n.t("直连播放失败，正在切换线路重试…", "Direct playback failed. Trying another route…"));
         final PlaybackState attempt = playback;
         final ArrayList<String> tried = attempt == null
                 ? new ArrayList<String>() : new ArrayList<>(attempt.proxyBasesTried);
@@ -1178,7 +1509,7 @@ public class MainActivity extends Activity {
                             if (activityDestroyed || playback == null || playback != attempt || playback.video != v) return;
                             playback.error = true;
                             playback.errorMsg = e.getMessage() == null
-                                    ? "播放失败：直连与代理线路都不可用" : e.getMessage();
+                                    ? I18n.t("播放失败：直连与代理线路都不可用", "Playback failed: both direct and proxy routes are unavailable") : e.getMessage();
                             playback.playing = false;
                             playback.prepared = false;
                             playback.buffering = false;
@@ -1224,7 +1555,7 @@ public class MainActivity extends Activity {
     public void toggleAudioMode() {
         if (playback == null || playback.video == null) return;
         if (!playback.infoLoaded) {
-            toast("视频信息加载中");
+            toast(I18n.t("视频信息加载中", "Loading video info"));
             return;
         }
         long pos = currentPosition();
@@ -1275,7 +1606,7 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------------ details
     public void openDetails() {
         if (playback == null || playback.video == null || !playback.infoLoaded) {
-            toast("视频信息加载中");
+            toast(I18n.t("视频信息加载中", "Loading video info"));
             return;
         }
         detailsVideo = playback.video;
@@ -1330,7 +1661,7 @@ public class MainActivity extends Activity {
                             if (seq != commentsSeq) return;
                             comments = new ArrayList<>();
                             commentsLoading = false;
-                            commentsError = "评论加载失败";
+                            commentsError = I18n.t("评论加载失败", "Can't load comments");
                             if (watch.getScreen() == WatchView.SC_DETAILS) watch.invalidate();
                         }
                     });
@@ -1383,16 +1714,16 @@ public class MainActivity extends Activity {
         try {
             Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "想看点什么？");
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, I18n.t("想看点什么？", "What would you like to watch?"));
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
             if (intent.resolveActivity(getPackageManager()) == null) {
-                toast("手表没有可用的语音识别，改用键盘输入");
+                toast(I18n.t("手表没有可用的语音识别，改用键盘输入", "Voice input isn't available. Use the keyboard instead."));
                 askTextSearch();
                 return;
             }
             startActivityForResult(intent, REQ_VOICE);
         } catch (Throwable t) {
-            toast("手表没有可用的语音识别，改用键盘输入");
+            toast(I18n.t("手表没有可用的语音识别，改用键盘输入", "Voice input isn't available. Use the keyboard instead."));
             askTextSearch();
         }
     }
@@ -1400,90 +1731,41 @@ public class MainActivity extends Activity {
     public void askTextSearch() {
         final EditText et = new EditText(this);
         et.setSingleLine(true);
-        et.setHint("搜索视频、频道");
+        et.setHint(I18n.t("搜索视频、频道", "Search videos"));
         et.setTextColor(Color.WHITE);
         et.setHintTextColor(0xFFA8AEBA);
         et.setInputType(InputType.TYPE_CLASS_TEXT);
         et.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle("搜索")
+                .setTitle(I18n.t("搜索", "Search"))
                 .setView(et)
-                .setPositiveButton("搜索", new DialogInterface.OnClickListener() {
+                .setPositiveButton(I18n.t("搜索", "Search"), new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int which) {
                         watch.submitSearch(et.getText().toString());
                     }
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(I18n.t("取消", "Cancel"), null)
                 .create();
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         dialog.show();
         et.requestFocus();
     }
 
-    public void showQualityDialog() {
-        // The watch screen is only 160dp x 180dp, so a stock Material list dialog
-        // cannot fit four options. Draw a compact pixel-sized dialog instead.
-        final String[] items = {"自动 · 360p", "240p", "360p", "480p"};
-        int cur = prefs.quality();
-        if (cur < 0 || cur >= items.length) cur = 0;
-        final Dialog dialog = new Dialog(this);
-        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(16, 12, 16, 14);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xFF1B1E24);
-        bg.setCornerRadius(20f);
-        box.setBackground(bg);
-        TextView title = new TextView(this);
-        title.setText("默认画质");
-        title.setTextColor(0xFFFFFFFF);
-        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_PX, 18f);
-        title.setGravity(Gravity.CENTER_VERTICAL);
-        box.addView(title, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 34));
-        for (int i = 0; i < items.length; i++) {
-            final int idx = i;
-            boolean selected = (i == cur);
-            TextView row = new TextView(this);
-            row.setText((selected ? "●  " : "○  ") + items[i]);
-            row.setTextColor(selected ? 0xFFFF7A66 : 0xFFE6E8ED);
-            row.setTextSize(TypedValue.COMPLEX_UNIT_PX, 18f);
-            row.setTypeface(selected ? android.graphics.Typeface.DEFAULT_BOLD : android.graphics.Typeface.DEFAULT);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(12, 0, 12, 0);
-            row.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    prefs.setQuality(idx);
-                    dialog.dismiss();
-                    if (watch != null) watch.invalidate();
-                    toast(idx == 0 ? "默认画质：自动 · 360p" : "默认画质：" + items[idx] + "（当前版本固定 360p 流）");
-                }
-            });
-            box.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 44));
-        }
-        TextView cancel = new TextView(this);
-        cancel.setText("取消");
-        cancel.setTextColor(0xFF9AA0AA);
-        cancel.setTextSize(TypedValue.COMPLEX_UNIT_PX, 16f);
-        cancel.setGravity(Gravity.CENTER_VERTICAL);
-        cancel.setPadding(12, 0, 12, 0);
-        cancel.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) { dialog.dismiss(); }
-        });
-        box.addView(cancel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 40));
-        dialog.setContentView(box);
-        dialog.setCanceledOnTouchOutside(true);
-        android.view.Window w = dialog.getWindow();
-        if (w != null) {
-            w.setBackgroundDrawable(new ColorDrawable(0x00000000));
-            w.setLayout(252, ViewGroup.LayoutParams.WRAP_CONTENT);
-            w.setGravity(Gravity.CENTER);
-        }
-        dialog.show();
+    /** Called from the full-page quality picker in WatchView. */
+    public void applyQuality(int idx) {
+        if (prefs == null || idx < 0 || idx > 3) return;
+        prefs.setQuality(idx);
+        Backend.setQualityPreference(idx);
+        infoCache.clear();
+        if (watch != null) watch.invalidate();
+        final String[] labels = {
+                I18n.t("自动（约 360p）", "Auto (~360p)"),
+                "240p", "360p", "480p"
+        };
+        toast(idx == 0
+                ? I18n.t("默认画质：自动（约 360p）", "Video quality: Auto (~360p)")
+                : I18n.t("默认画质：", "Video quality: ") + labels[idx] + I18n.t("，新播放生效", ", applies to new playback"));
     }
 
     public void toast(String msg) {
@@ -1498,9 +1780,9 @@ public class MainActivity extends Activity {
             send.setType("text/plain");
             send.putExtra(Intent.EXTRA_SUBJECT, v.title);
             send.putExtra(Intent.EXTRA_TEXT, "https://youtu.be/" + v.id);
-            startActivity(Intent.createChooser(send, "分享视频"));
+            startActivity(Intent.createChooser(send, I18n.t("分享视频", "Share video")));
         } catch (Throwable t) {
-            toast("没有可用的分享应用");
+            toast(I18n.t("没有可用的分享应用", "No app available to share"));
         }
     }
 
@@ -1515,7 +1797,7 @@ public class MainActivity extends Activity {
             } else {
                 // Some watch ROMs ship a recognizer that closes immediately or is
                 // unavailable; never leave the mic button doing nothing.
-                toast("没有识别到语音，改用键盘输入");
+                toast(I18n.t("没有识别到语音，改用键盘输入", "No speech detected. Use the keyboard instead."));
                 askTextSearch();
             }
         }
@@ -1528,7 +1810,7 @@ public class MainActivity extends Activity {
             if (grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 if (pendingVoiceAfterPermission) launchVoice();
             } else {
-                toast("没有麦克风权限，改用键盘输入");
+                toast(I18n.t("没有麦克风权限，改用键盘输入", "No microphone permission. Use the keyboard instead."));
                 askTextSearch();
             }
             pendingVoiceAfterPermission = false;

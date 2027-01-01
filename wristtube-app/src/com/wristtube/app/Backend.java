@@ -40,6 +40,58 @@ public class Backend {
     };
     private static final String[] FALLBACKS = {"city.jpg", "tech.jpg", "space.jpg", "mountain.jpg", "lofi.jpg", "watch.jpg", "coffee.jpg", "food.jpg"};
     private static volatile String preferred = INSTANCES[0];
+    /** 0 = auto (~360p), 1 = 240p, 2 = 360p, 3 = 480p. Set by MainActivity. */
+    private static volatile int qualityPref = 0;
+
+    public static void setQualityPreference(int pref) {
+        qualityPref = pref;
+    }
+
+    private static int heightForLabel(String label) {
+        if (label == null) return 0;
+        StringBuilder digits = new StringBuilder();
+        for (int i = 0; i < label.length(); i++) {
+            char ch = label.charAt(i);
+            if (ch >= '0' && ch <= '9') digits.append(ch);
+            else if (digits.length() > 0) break;
+        }
+        if (digits.length() == 0) return 0;
+        try {
+            return Integer.parseInt(digits.toString());
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private static int heightForItag(int itag) {
+        switch (itag) {
+            case 5: return 240;
+            case 17: return 144;
+            case 18: return 360;
+            case 22: return 720;
+            case 36: return 240;
+            case 43: return 360;
+            case 44: return 480;
+            case 45: return 720;
+            case 59: return 480;
+            default: return 0;
+        }
+    }
+
+    /** Prefer the requested progressive height, fall back to the closest one. */
+    private static int scoreProgressive(String label, int itag, String enc) {
+        int target = qualityPref == 1 ? 240 : (qualityPref == 3 ? 480 : 360);
+        int height = heightForLabel(label);
+        if (height == 0) height = heightForItag(itag);
+        int score = height > 0 ? 1000 - Math.abs(height - target) * 4 : 50;
+        if (itag == 18) score += 30;
+        if (label != null && target == 360 && label.contains("360")) score += 20;
+        if (label != null && target == 240 && label.contains("240")) score += 20;
+        if (label != null && target == 480 && label.contains("480")) score += 20;
+        String codec = enc == null ? "" : enc.toLowerCase();
+        if (codec.contains("h264") || codec.contains("avc")) score += 15;
+        return score;
+    }
 
     private static List<String> orderedInstances() {
         List<String> list = new ArrayList<>();
@@ -81,7 +133,7 @@ public class Backend {
      */
     private static String httpGetBefore(String urlString, long deadline, int connectTimeout, int readTimeout) throws Exception {
         long left = deadline - System.currentTimeMillis();
-        if (left < 800L) throw new Exception("请求超时");
+        if (left < 800L) throw new Exception(I18n.t("请求超时", "Timed out"));
         long connect = Math.min((long) connectTimeout, Math.max(600L, left / 3L));
         long read = Math.min((long) readTimeout, Math.max(600L, left - connect));
         return httpGet(urlString, (int) connect, (int) read);
@@ -204,8 +256,11 @@ public class Backend {
     }
 
     public static List<Video> search(String query) throws Exception {
+        return searchInternal(query, System.currentTimeMillis() + 22_000L);
+    }
+
+    private static List<Video> searchInternal(String query, long deadline) throws Exception {
         Exception last = null;
-        long deadline = System.currentTimeMillis() + 22_000L;
         for (String base : orderedInstances()) {
             if (System.currentTimeMillis() >= deadline) break;
             try {
@@ -217,35 +272,40 @@ public class Backend {
                     preferred = base;
                     return out;
                 }
-                last = new Exception("搜索没有结果");
+                last = new Exception(I18n.t("搜索没有结果", "No results"));
             } catch (Exception e) {
                 Log.w("WTBackend", "search fail on " + base + " : " + e);
                 last = e;
             }
         }
-        throw new Exception("搜索失败，请检查网络" + (last != null && last.getMessage() != null ? "（" + last.getMessage() + "）" : ""));
+        throw new Exception(I18n.t("搜索失败，请检查网络", "Search failed. Check your network.") + (last != null && last.getMessage() != null ? I18n.t("（", " (") + last.getMessage() + I18n.t("）", ")") : ""));
     }
 
     public static List<Video> trending() throws Exception {
         Exception last = null;
+        long deadline = System.currentTimeMillis() + 20_000L;
         for (String base : orderedInstances()) {
+            if (System.currentTimeMillis() >= deadline) break;
             try {
-                String body = httpGet(base + "/api/v1/trending?region=MY", 4000, 13000);
+                String body = httpGetBefore(base + "/api/v1/trending?region=MY", deadline, 4000, 13000);
                 List<Video> out = parseVideoArray(new JSONArray(body), base);
                 if (!out.isEmpty()) {
                     preferred = base;
                     return out;
                 }
-                last = new Exception("没有热门内容");
+                last = new Exception(I18n.t("没有热门内容", "No trending content"));
             } catch (Exception e) {
                 last = e;
             }
         }
         // Some instances fail /trending; fall back to a broad search.
+        if (System.currentTimeMillis() >= deadline) {
+            throw new Exception(I18n.t("热门加载失败", "Couldn't load Trending") + (last != null && last.getMessage() != null ? I18n.t("（", " (") + last.getMessage() + I18n.t("）", ")") : ""));
+        }
         try {
-            return search("trending");
+            return searchInternal("trending", deadline);
         } catch (Exception e) {
-            throw new Exception("热门加载失败" + (last != null && last.getMessage() != null ? "（" + last.getMessage() + "）" : ""));
+            throw new Exception(I18n.t("热门加载失败", "Couldn't load Trending") + (last != null && last.getMessage() != null ? I18n.t("（", " (") + last.getMessage() + I18n.t("）", ")") : ""));
         }
     }
 
@@ -335,13 +395,13 @@ public class Backend {
     private static String fetchDetailsInternal(Video v, boolean local, List<String> exclude) throws Exception {
         Exception last = null;
         List<String> order = local ? orderedLocalInstances(exclude) : orderedInstances();
-        if (order.isEmpty()) throw new Exception("代理线路已全部尝试");
+        if (order.isEmpty()) throw new Exception(I18n.t("代理线路已全部尝试", "All routes failed"));
         for (String base : order) {
             try {
                 String body = httpGet(base + "/api/v1/videos/" + URLEncoder.encode(v.id, "UTF-8") + (local ? "?local=true" : ""), 4000, 16000);
                 JSONObject o = new JSONObject(body);
                 String title = o.optString("title", "");
-                if (title.length() == 0) throw new Exception("详情为空");
+                if (title.length() == 0) throw new Exception(I18n.t("详情为空", "No video details"));
                 v.title = cleanText(title, true);
                 v.author = cleanText(o.optString("author", v.author), true);
                 v.channelId = o.optString("authorId", v.channelId);
@@ -374,23 +434,17 @@ public class Backend {
                         int itag = f.optInt("itag", 0);
                         String label = f.optString("qualityLabel", f.optString("resolution", ""));
                         String enc = f.optString("encoding", "");
-                        int score = 0;
-                        if (itag == 18) score += 80;
-                        if (label.contains("360")) score += 40;
-                        else if (label.contains("320")) score += 35;
-                        else if (label.contains("240")) score += 25;
-                        else if (label.contains("480")) score += 15;
-                        if (enc.toLowerCase().contains("h264") || enc.toLowerCase().contains("avc")) score += 20;
+                        int score = scoreProgressive(label, itag, enc);
                         if (score > bestScore) {
                             bestScore = score;
                             bestVideo = resolveUrl(base, u);
                         }
                     }
                 }
-                if (bestVideo == null) throw new Exception("该视频没有可用的渐进流（可能是直播或受限内容）");
+                if (bestVideo == null) throw new Exception(I18n.t("该视频没有可用的渐进流（可能是直播或受限内容）", "No usable stream (live or restricted)"));
                 v.videoUrl = bestVideo;
                 if (local && !streamReachable(v.videoUrl, 5000, 8000)) {
-                    throw new Exception("代理流无法读取");
+                    throw new Exception(I18n.t("代理流无法读取", "Couldn't read the proxy stream"));
                 }
                 // audio-only m4a
                 JSONArray adapt = o.optJSONArray("adaptiveFormats");
@@ -424,8 +478,8 @@ public class Backend {
                 last = e;
             }
         }
-        String prefix = local ? "代理线路不可用" : "视频加载失败";
-        throw new Exception(prefix + (last != null && last.getMessage() != null ? "（" + last.getMessage() + "）" : ""));
+        String prefix = local ? I18n.t("代理线路不可用", "Proxy unavailable") : I18n.t("视频加载失败", "Couldn't load video");
+        throw new Exception(prefix + (last != null && last.getMessage() != null ? I18n.t("（", " (") + last.getMessage() + I18n.t("）", ")") : ""));
     }
 
     /**
@@ -443,7 +497,7 @@ public class Backend {
                         deadline, 4000, 12000);
                 JSONObject o = new JSONObject(body);
                 JSONArray rec = o.optJSONArray("recommendedVideos");
-                if (rec == null || rec.length() == 0) throw new Exception("没有相关推荐");
+                if (rec == null || rec.length() == 0) throw new Exception(I18n.t("没有相关推荐", "No related recommendations"));
                 List<Video> all = parseVideoArray(rec, base);
                 ArrayList<Video> out = new ArrayList<>();
                 for (Video v : all) {
@@ -452,7 +506,7 @@ public class Backend {
                     out.add(v);
                     if (out.size() >= limit) break;
                 }
-                if (out.isEmpty()) throw new Exception("相关推荐为空");
+                if (out.isEmpty()) throw new Exception(I18n.t("相关推荐为空", "Related recommendations list is empty"));
                 preferred = base;
                 return out;
             } catch (Exception e) {
@@ -460,13 +514,13 @@ public class Backend {
                 Log.w("WTBackend", "recommended fail on " + base + " for " + videoId + " : " + e);
             }
         }
-        throw new Exception("相关推荐加载失败" + (last != null && last.getMessage() != null ? "（" + last.getMessage() + "）" : ""));
+        throw new Exception(I18n.t("相关推荐加载失败", "Couldn't load related recommendations") + (last != null && last.getMessage() != null ? I18n.t("（", " (") + last.getMessage() + I18n.t("）", ")") : ""));
     }
 
     /** Fetch the uploader's subscriber count + avatar (video payloads usually omit subCount). */
     public static void fillChannelStats(Video v) throws Exception {
         if (v == null || v.channelId == null || v.channelId.length() == 0) {
-            throw new Exception("缺少频道信息");
+            throw new Exception(I18n.t("缺少频道信息", "Missing channel info"));
         }
         Exception last = null;
         for (String base : orderedInstances()) {
@@ -483,12 +537,12 @@ public class Backend {
                         return;
                     }
                 }
-                last = new Exception("没有订阅人数");
+                last = new Exception(I18n.t("没有订阅人数", "No subscriber count"));
             } catch (Exception e) {
                 last = e;
             }
         }
-        throw new Exception("订阅人数加载失败" + (last != null && last.getMessage() != null ? "（" + last.getMessage() + "）" : ""));
+        throw new Exception(I18n.t("订阅人数加载失败", "Couldn't load subscriber count") + (last != null && last.getMessage() != null ? I18n.t("（", " (") + last.getMessage() + I18n.t("）", ")") : ""));
     }
 
     public static List<CommentItem> fetchComments(String videoId) throws Exception {
@@ -518,6 +572,6 @@ public class Backend {
                 last = e;
             }
         }
-        throw new Exception("评论加载失败");
+        throw new Exception(I18n.t("评论加载失败", "Can't load comments"));
     }
 }

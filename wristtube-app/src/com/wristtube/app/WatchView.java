@@ -44,7 +44,7 @@ import java.util.concurrent.TimeUnit;
 /** The whole WristTube UI, drawn on a 320x360 virtual canvas. */
 public class WatchView extends View {
     public static final int SC_HOME = 0, SC_BROWSE = 1, SC_SEARCH = 2, SC_RESULTS = 3, SC_PLAYER = 4,
-            SC_AUDIO = 5, SC_DETAILS = 6, SC_SETTINGS = 7, SC_LOGIN = 8, SC_LIST = 9;
+    SC_AUDIO = 5, SC_DETAILS = 6, SC_SETTINGS = 7, SC_LOGIN = 8, SC_LIST = 9, SC_QUALITY = 10;
 
     private static final int BG = 0xFF000000;
     private static final int SURFACE = 0xFF101216;
@@ -238,7 +238,8 @@ public class WatchView extends View {
         maxScroll = 0;
         if (s == SC_DETAILS) {
             detailsPage = 0;
-            detailsLiked = false;
+            Video dv = detailVideo();
+            detailsLiked = dv != null && prefs.isLiked(dv.id);
             detailsDragDx = 0f;
             pagerDragging = false;
         }
@@ -342,9 +343,10 @@ public class WatchView extends View {
                 Log.d("WTNav", "details: system back ignored");
                 return true;
             case SC_SETTINGS:
+            case SC_QUALITY:
             case SC_LOGIN:
             case SC_LIST:
-                setScreenBack(SC_BROWSE);
+                setScreenBack(screen == SC_QUALITY ? SC_SETTINGS : SC_BROWSE);
                 return true;
             default:
                 return false;
@@ -552,6 +554,15 @@ public class WatchView extends View {
         return total;
     }
 
+    /**
+     * drawText() positions glyphs by their top edge, so centering a line in a
+     * card needs the visual centre (about 0.62 of the rendered em height),
+     * not simply half of the em box.
+     */
+    private float textCenterTop(float centerY, float size) {
+        return centerY - 0.62f * size * TS;
+    }
+
     private void drawRuns(Canvas c, ArrayList<Run> rs, float start, float baseline, float size, int weight, int color) {
         float x = start;
         for (Run r : rs) {
@@ -728,7 +739,8 @@ public class WatchView extends View {
     private void drawHomeTopbar(Canvas c) {
         rr(c, 16, TOPBAR_Y - 18, 52, TOPBAR_Y + 18, 12, PRIMARY);
         icon(c, "play_arrow", 34, TOPBAR_Y, 24, ON_PRIMARY);
-        drawText(c, homeChip == 2 ? "热门" : "首页", 64, TOPBAR_Y - 14, 23, 700, TEXT, 0, false);
+        // Align the title's optical centre with the logo capsule and round buttons (TOPBAR_Y).
+        drawText(c, homeChip == 2 ? I18n.t("热门", "Popular") : I18n.t("首页", "Home"), 64, TOPBAR_Y - 17, 23, 700, TEXT, 0, false);
         circleButton(c, 212, TOPBAR_Y, 30, "search", 26, SURFACE2, TEXT);
         circleButton(c, 276, TOPBAR_Y, 30, "apps", 26, SURFACE2, TEXT);
     }
@@ -736,9 +748,9 @@ public class WatchView extends View {
     private void drawTopbar(Canvas c, String title, boolean back, String rightIcon, int rightFill, int rightColor) {
         if (back) {
             circleButton(c, 44, TOPBAR_Y, 30, "arrow_back", 26, SURFACE2, TEXT);
-            drawText(c, title, 88, TOPBAR_Y - 14, 23, 700, TEXT, 0, false);
+            drawText(c, title, 88, TOPBAR_Y - 17, 23, 700, TEXT, 0, false);
         } else {
-            drawText(c, title, 16, TOPBAR_Y - 14, 23, 700, TEXT, 0, false);
+            drawText(c, title, 16, TOPBAR_Y - 17, 23, 700, TEXT, 0, false);
         }
         if (rightIcon != null) circleButton(c, 276, TOPBAR_Y, 30, rightIcon, 26, rightFill, rightColor);
     }
@@ -762,7 +774,7 @@ public class WatchView extends View {
     private void drawSkeletonHome(Canvas c) {
         float y = HOME_CARD_TOP;
         rr(c, 16, y, 304, y + HOME_COVER_H, 22, SURFACE);
-        drawText(c, "正在加载…", 160, y + 70, 17, 600, TEXT2, 1, false);
+        drawText(c, I18n.t("正在加载…", "Loading…"), 160, y + 70, 17, 600, TEXT2, 1, false);
         rr(c, 16, y + 172, 290, y + 198, 8, SURFACE);
         rr(c, 16, y + 208, 230, y + 232, 8, SURFACE);
         rr(c, 16, y + 244, 180, y + 260, 6, SURFACE);
@@ -794,7 +806,7 @@ public class WatchView extends View {
     }
 
     private String viewsLine(Video v) {
-        return v.viewCount > 0 ? formatViews(v.viewCount) + "次观看" : "";
+        return v.viewCount > 0 ? formatViews(v.viewCount) + I18n.t("次观看", " views") : "";
     }
 
     /** Home feed card modelled on Apple Watch WristTube: huge cover, big title, big meta. */
@@ -807,7 +819,7 @@ public class WatchView extends View {
         if (continueCard) {
             rr(c, 28, y + 10, 140, y + 42, 16, 0xB0000000);
             icon(c, "play_arrow", 42, y + 26, 17, WHITE);
-            drawText(c, "继续观看", 54, y + 17, 12.5f, 650, WHITE, 0, false);
+            drawText(c, I18n.t("继续观看", "Continue"), 54, y + 17, 12.5f, 650, WHITE, 0, false);
             if (pos > 0) {
                 float durMs = v.lengthSeconds > 0 ? v.lengthSeconds * 1000f : 1f;
                 drawProgress(c, 28, 292, y + HOME_COVER_H - 10, pos / durMs, 3, true, null);
@@ -819,31 +831,45 @@ public class WatchView extends View {
             drawText(c, line, 16, ty, 20, 650, TEXT, 0, false);
             ty += 30f;
         }
-        drawText(c, fit(v.author, 14, 600, 288), 16, y + 234, 14, 600, 0xFFD7DBE2, 0, false);
+        // Stack the author and metadata directly under the real title height.
+        // Pinning them at y+234/y+255 left a big hole under one-line titles.
+        float authorTop = ty - 2f;
+        drawText(c, fit(v.author, 14, 600, 288), 16, authorTop, 14, 600, 0xFFD7DBE2, 0, false);
         String views = viewsLine(v);
         String pub = v.publishedText == null ? "" : v.publishedText.trim();
         String meta;
         if (continueCard) {
-            String watched = pos > 0 ? "已看 " + Video.formatDuration((int) (pos / 1000L)) : "最近观看";
+            String watched = pos > 0 ? I18n.t("已看 ", "Watched ") + Video.formatDuration((int) (pos / 1000L)) : I18n.t("最近观看", "Recently watched");
             meta = views.length() > 0 ? watched + " · " + views : watched;
         } else {
             meta = views;
             if (pub.length() > 0) meta = meta.length() > 0 ? meta + " · " + pub : pub;
         }
-        drawText(c, fit(meta, 12, 400, 288), 16, y + 255, 12, 400, TEXT2, 0, false);
+        drawText(c, fit(meta, 12, 400, 288), 16, authorTop + 21f, 12, 400, TEXT2, 0, false);
     }
 
     // ------------------------------------------------------------------ HOME
     private void loadHome(final int chip) {
         if (chip == 1) {
-            activity.toast("登录后同步订阅；当前为游客模式");
+            activity.toast(I18n.t("登录后同步订阅；当前为游客模式", "Sign in to sync subscriptions; you're in guest mode"));
             return;
         }
+        final String cacheKey = chip == 0 ? "home" : (chip == 2 ? "trending" : null);
+        final List<Video> cached = cacheKey == null ? null : prefs.getFeedCache(cacheKey);
+        final boolean showCache = cached != null && !cached.isEmpty();
+        boolean sameChip = homeChip == chip;
         homeChip = chip;
-        homeLoading = true;
         homeError = null;
-        homeVideos.clear();
-        scrollY = 0;
+        if (showCache) {
+            homeVideos.clear();
+            homeVideos.addAll(cached);
+            homeLoading = false;
+            prefetch(homeVideos);
+        } else {
+            homeLoading = true;
+            homeVideos.clear();
+        }
+        if (!showCache || !sameChip) scrollY = 0;
         ++homeSeq;
         final int seq = homeSeq;
         invalidate();
@@ -863,8 +889,10 @@ public class WatchView extends View {
                         public void run() {
                             if (destroyed || seq != homeSeq) return;
                             homeLoading = false;
+                            homeError = null;
                             homeVideos.clear();
                             homeVideos.addAll(data);
+                            if (cacheKey != null) prefs.saveFeedCache(cacheKey, data);
                             prefetch(homeVideos);
                             invalidate();
                         }
@@ -875,7 +903,16 @@ public class WatchView extends View {
                         public void run() {
                             if (destroyed || seq != homeSeq) return;
                             homeLoading = false;
-                            homeError = e.getMessage() == null ? "网络不可用" : e.getMessage();
+                            String msg = e.getMessage() == null ? I18n.t("网络不可用", "Network unavailable") : e.getMessage();
+                            if (showCache || !homeVideos.isEmpty()) {
+                                // Keep the last good feed visible; a refresh failure
+                                // should not replace usable cached content with an
+                                // error screen.
+                                homeError = null;
+                                activity.toast(msg);
+                            } else {
+                                homeError = msg;
+                            }
                             invalidate();
                         }
                     });
@@ -915,7 +952,7 @@ public class WatchView extends View {
             if (seeds.size() >= 4) break;
         }
         if (seeds.isEmpty()) {
-            throw new Exception("还没有可用于推荐的账号数据，请先喜欢视频或观看几个视频");
+            throw new Exception(I18n.t("还没有可用于推荐的账号数据，请先喜欢视频或观看几个视频", "No recommendation data yet. Like or watch a few videos."));
         }
 
         ExecutorService pool = Executors.newFixedThreadPool(Math.min(4, seeds.size()));
@@ -955,7 +992,7 @@ public class WatchView extends View {
             }
             Log.i("WTReco", "home seeds=" + seeds.size() + " result=" + out.size()
                     + " liked=" + liked.size() + " history=" + history.size());
-            if (out.isEmpty()) throw new Exception("推荐加载失败，请稍后重试");
+            if (out.isEmpty()) throw new Exception(I18n.t("推荐加载失败，请稍后重试", "Recommendations unavailable. Try again later."));
             return new ArrayList<>(out.values());
         } finally {
             pool.shutdownNow();
@@ -973,6 +1010,11 @@ public class WatchView extends View {
         }
         io.shutdownNow();
         images.shutdown();
+    }
+
+    public void onLanguageChanged() {
+        wrapCache.clear();
+        invalidate();
     }
 
     // ------------------------------------------------------------------ Google account
@@ -1015,7 +1057,7 @@ public class WatchView extends View {
                         public void run() {
                             if (destroyed || seq != loginSeq || screen != SC_LOGIN) return;
                             loginStarting = false;
-                            loginError = e.getMessage() == null ? "无法开始 Google 登录" : e.getMessage();
+                            loginError = e.getMessage() == null ? I18n.t("无法开始 Google 登录", "Couldn't start Google sign-in") : e.getMessage();
                             invalidate();
                         }
                     });
@@ -1055,7 +1097,7 @@ public class WatchView extends View {
                                 pollRunnable = null;
                             }
                             String name = google.accountName();
-                            activity.toast("已登录：" + (name.length() > 0 ? name : "Google 账号"));
+                            activity.toast(I18n.t("已登录：", "Signed in: ") + (name.length() > 0 ? name : I18n.t("Google 账号", "Google Account")));
                             if (homeChip == 0) loadHome(0);
                             invalidate();
                             return;
@@ -1072,7 +1114,7 @@ public class WatchView extends View {
                         }
                         if (System.currentTimeMillis() > loginDeadline) {
                             deviceStart = null;
-                            loginError = "验证码已过期，请重新获取";
+                            loginError = I18n.t("验证码已过期，请重新获取", "Code expired. Get a new code.");
                             invalidate();
                             return;
                         }
@@ -1099,7 +1141,7 @@ public class WatchView extends View {
                     public void run() {
                         logoutBusy = false;
                         if (destroyed) return;
-                        activity.toast("已退出 Google 账号");
+                        activity.toast(I18n.t("已退出 Google 账号", "Signed out of your Google Account"));
                         if (homeChip == 0) loadHome(0);
                         invalidate();
                     }
@@ -1155,9 +1197,9 @@ public class WatchView extends View {
         if (homeError != null) {
             float top = HOME_CARD_TOP;
             rr(c, 16, top, 304, top + HOME_COVER_H, 22, SURFACE);
-            drawText(c, "加载失败", 160, top + 48, 20, 650, TEXT, 1, false);
+            drawText(c, I18n.t("加载失败", "Couldn't load"), 160, top + 48, 20, 650, TEXT, 1, false);
             drawParagraph(c, homeError == null ? "" : homeError, 38, top + 88, 14, 400, TEXT2, 244, 24, 2);
-            drawText(c, "轻点重试", 160, top + 168, 15, 650, PRIMARY, 1, false);
+            drawText(c, I18n.t("轻点重试", "Tap to retry"), 160, top + 168, 15, 650, PRIMARY, 1, false);
             maxScroll = 0;
             c.restore();
             return;
@@ -1172,7 +1214,7 @@ public class WatchView extends View {
             drawHomeCard(c, feed.get(i), i, y, i == 0 && historyFirst);
         }
         if (feed.isEmpty()) {
-            drawEmpty(c, "暂无推荐视频", "轻点左上角搜索，或稍后再试。");
+            drawEmpty(c, I18n.t("暂无推荐视频", "No recommendations"), I18n.t("轻点左上角搜索，或稍后再试。", "Tap Search at the top left or try again later."));
         }
         float contentBottom = feed.isEmpty() ? 360f : HOME_CARD_TOP + (feed.size() - 1) * HOME_CARD_PITCH + 280f;
         maxScroll = Math.max(0, (int) (contentBottom - 360 + 16));
@@ -1182,13 +1224,13 @@ public class WatchView extends View {
 
     // ------------------------------------------------------------------ BROWSE
     private void drawBrowse(Canvas c) {
-        drawTopbar(c, "浏览", true, null, 0, 0);
+        drawTopbar(c, I18n.t("浏览", "Browse"), true, null, 0, 0);
         c.save();
         c.clipRect(0, CONTENT_TOP, 320, 360);
         c.translate(0, -scrollY);
         // Apple-Watch-style menu: one huge row per action, three visible at a time.
         String[] iconsN = {"search", "recommend", "whatshot", "subscriptions", "thumb_up", "history", "watch_later", "settings", "person"};
-        String[] labels = {"搜索", "推荐", "热门", "订阅", "喜欢", "历史", "稍后看", "设置", google.isLoggedIn() ? "账号" : "登录"};
+        String[] labels = {I18n.t("搜索", "Search"), I18n.t("推荐", "For you"), I18n.t("热门", "Popular"), I18n.t("订阅", "Subscriptions"), I18n.t("喜欢", "Liked"), I18n.t("历史", "History"), I18n.t("稍后看", "Watch later"), I18n.t("设置", "Settings"), google.isLoggedIn() ? I18n.t("账号", "Account") : I18n.t("登录", "Sign in")};
         for (int i = 0; i < labels.length; i++) {
             float y = 92 + i * 90;
             if (y + 90 < scrollY + CONTENT_TOP - 10 || y > scrollY + 370) continue;
@@ -1209,14 +1251,14 @@ public class WatchView extends View {
     }
 
     private void drawSearch(Canvas c) {
-        drawTopbar(c, "搜索", true, "mic", PRIMARY, ON_PRIMARY);
+        drawTopbar(c, I18n.t("搜索", "Search"), true, "mic", PRIMARY, ON_PRIMARY);
         rr(c, 16, 96, 304, 154, 29, SURFACE);
         icon(c, "keyboard", 46, 125, 24, TEXT2);
-        drawText(c, "输入关键词", 70, 113, 17, 500, TEXT2, 0, false);
-        drawText(c, "最近", 16, 174, 13, 650, TEXT3, 0, false);
+        drawText(c, I18n.t("输入关键词", "Enter keywords"), 70, 113, 17, 500, TEXT2, 0, false);
+        drawText(c, I18n.t("最近", "Recent"), 16, 174, 13, 650, TEXT3, 0, false);
         List<String> recent = prefs.getRecentSearches();
         if (recent.isEmpty()) {
-            drawText(c, "还没有搜索记录", 16, 208, 14, 400, TEXT2, 0, false);
+            drawText(c, I18n.t("还没有搜索记录", "No recent searches yet"), 16, 208, 14, 400, TEXT2, 0, false);
         } else {
             for (int i = 0; i < Math.min(3, recent.size()); i++) {
                 float y = 200 + i * 54;
@@ -1242,7 +1284,7 @@ public class WatchView extends View {
         final int seq = resultsSeq;
         setScreen(SC_RESULTS);
         invalidate();
-        activity.toast("正在搜索：" + q);
+        activity.toast(I18n.t("正在搜索：", "Searching: ") + q);
         io.execute(new Runnable() {
             @Override
             public void run() {
@@ -1265,7 +1307,7 @@ public class WatchView extends View {
                         public void run() {
                             if (destroyed || seq != resultsSeq) return;
                             resultsLoading = false;
-                            resultsError = e.getMessage() == null ? "搜索失败" : e.getMessage();
+                            resultsError = e.getMessage() == null ? I18n.t("搜索失败", "Search failed") : e.getMessage();
                             invalidate();
                         }
                     });
@@ -1280,15 +1322,15 @@ public class WatchView extends View {
         c.clipRect(0, CONTENT_TOP, 320, 360);
         c.translate(0, -scrollY);
         if (resultsLoading) {
-            drawText(c, "正在搜索…", 160, 166, 17, 500, TEXT2, 1, false);
+            drawText(c, I18n.t("正在搜索…", "Searching…"), 160, 166, 17, 500, TEXT2, 1, false);
             maxScroll = 0;
         } else if (resultsError != null) {
-            drawText(c, "搜索失败", 160, 136, 20, 650, TEXT, 1, false);
+            drawText(c, I18n.t("搜索失败", "Search failed"), 160, 136, 20, 650, TEXT, 1, false);
             drawParagraph(c, resultsError, 46, 176, 14, 400, TEXT2, 228, 24, 2);
-            drawText(c, "轻点重试", 160, 250, 15, 650, PRIMARY, 1, false);
+            drawText(c, I18n.t("轻点重试", "Tap to retry"), 160, 250, 15, 650, PRIMARY, 1, false);
             maxScroll = 0;
         } else if (results.isEmpty()) {
-            drawText(c, "没有找到相关视频", 160, 166, 17, 600, TEXT2, 1, false);
+            drawText(c, I18n.t("没有找到相关视频", "No matching videos found"), 160, 166, 17, 600, TEXT2, 1, false);
             maxScroll = 0;
         } else {
             for (int i = 0; i < results.size(); i++) {
@@ -1326,7 +1368,7 @@ public class WatchView extends View {
         }
         if (listKind == 4 || listKind == 5) {
             if (!google.isLoggedIn()) {
-                listError = "请先登录 Google 账号";
+                listError = I18n.t("请先登录 Google 账号", "Sign in with your Google Account first");
                 return;
             }
             final int kind = listKind;
@@ -1355,7 +1397,7 @@ public class WatchView extends View {
                             public void run() {
                                 if (destroyed || seq != listSeq || screen != SC_LIST || listKind != kind) return;
                                 listLoading = false;
-                                listError = e.getMessage() == null ? "加载失败" : e.getMessage();
+                                listError = e.getMessage() == null ? I18n.t("加载失败", "Couldn't load") : e.getMessage();
                                 invalidate();
                             }
                         });
@@ -1367,12 +1409,12 @@ public class WatchView extends View {
 
     private String listTitle() {
         switch (listKind) {
-            case 0: return "订阅";
-            case 1: return "稍后看";
-            case 2: return "历史";
-            case 4: return "订阅";
-            case 5: return "喜欢";
-            default: return "下载";
+            case 0: return I18n.t("订阅", "Subscriptions");
+            case 1: return I18n.t("稍后看", "Watch later");
+            case 2: return I18n.t("历史", "History");
+            case 4: return I18n.t("订阅", "Subscriptions");
+            case 5: return I18n.t("喜欢", "Liked");
+            default: return I18n.t("下载", "Downloads");
         }
     }
 
@@ -1383,17 +1425,17 @@ public class WatchView extends View {
         c.translate(0, -scrollY);
         if (listKind == 4 || listKind == 5) {
             if (listLoading) {
-                drawText(c, "正在加载…", 160, 168, 17, 500, TEXT2, 1, false);
+                drawText(c, I18n.t("正在加载…", "Loading…"), 160, 168, 17, 500, TEXT2, 1, false);
                 maxScroll = 0;
             } else if (listError != null) {
-                drawText(c, "加载失败", 160, 146, 20, 650, TEXT, 1, false);
+                drawText(c, I18n.t("加载失败", "Couldn't load"), 160, 146, 20, 650, TEXT, 1, false);
                 drawParagraph(c, listError, 46, 186, 14, 400, TEXT2, 228, 24, 2);
-                drawText(c, "轻点重试", 160, 262, 15, 650, PRIMARY, 1, false);
+                drawText(c, I18n.t("轻点重试", "Tap to retry"), 160, 262, 15, 650, PRIMARY, 1, false);
                 maxScroll = 0;
             } else if (listVideos.isEmpty()) {
-                drawEmpty(c, listKind == 4 ? "订阅暂无更新" : "还没有喜欢的视频",
-                        listKind == 4 ? "订阅的频道最近没有新视频。\n过一会儿再来看看。"
-                                : "点过“喜欢”的视频\n会出现在这里。");
+                drawEmpty(c, listKind == 4 ? I18n.t("订阅暂无更新", "No new videos yet") : I18n.t("还没有喜欢的视频", "No liked videos yet"),
+                        listKind == 4 ? I18n.t("订阅的频道最近没有新视频。\n过一会儿再来看看。", "Your subscribed channels have no new videos.\nCheck back later.")
+                                : I18n.t("点过“喜欢”的视频\n会出现在这里。", "Videos you like\nwill appear here."));
                 maxScroll = 0;
             } else {
                 for (int i = 0; i < listVideos.size(); i++) {
@@ -1405,15 +1447,15 @@ public class WatchView extends View {
                 if (scrollY > maxScroll) scrollY = maxScroll;
             }
         } else if (listKind == 0) {
-            drawEmpty(c, "还没有订阅", "当前为游客模式。登录同步订阅将在后续版本开放，先用搜索找到喜欢的频道吧。");
+            drawEmpty(c, I18n.t("还没有订阅", "No subscriptions yet"), I18n.t("当前为游客模式。登录同步订阅将在后续版本开放，先用搜索找到喜欢的频道吧。", "Guest mode. Subscription sync is coming in a future version. Use Search to find channels you like."));
             maxScroll = 0;
         } else if (listKind == 3) {
-            drawEmpty(c, "离线下载", "离线缓存将在后续版本开放。当前可以在 Wi-Fi 下在线播放。");
+            drawEmpty(c, I18n.t("离线下载", "Offline downloads"), I18n.t("离线缓存将在后续版本开放。当前可以在 Wi-Fi 下在线播放。", "Offline downloads are coming in a future version. For now, stream over Wi-Fi."));
             maxScroll = 0;
         } else if (listVideos.isEmpty()) {
-            drawEmpty(c, listKind == 1 ? "还没有稍后看的视频" : "还没有观看记录",
-                    listKind == 1 ? "在视频详情页点「稍后看」，\n收藏的视频会出现在这里。"
-                            : "播放任意视频后，\n这里会出现观看历史。");
+            drawEmpty(c, listKind == 1 ? I18n.t("还没有稍后看的视频", "Watch later is empty") : I18n.t("还没有观看记录", "No watch history yet"),
+                    listKind == 1 ? I18n.t("在视频详情页点「稍后看」，\n收藏的视频会出现在这里。", "Tap “Watch later” on a video\nand saved videos will show up here.")
+                            : I18n.t("播放任意视频后，\n这里会出现观看历史。", "Play any video and\nyour watch history will appear here."));
             maxScroll = 0;
         } else {
             for (int i = 0; i < listVideos.size(); i++) {
@@ -1431,15 +1473,15 @@ public class WatchView extends View {
     private void drawPlayer(Canvas c) {
         PlaybackState p = activity.playback;
         if (p == null || p.video == null) {
-            drawTopbar(c, "播放", true, null, 0, 0);
-            drawEmpty(c, "没有正在播放的视频", "返回首页挑一个视频开始播放。");
+            drawTopbar(c, I18n.t("播放", "Play"), true, null, 0, 0);
+            drawEmpty(c, I18n.t("没有正在播放的视频", "Nothing is playing"), I18n.t("返回首页挑一个视频开始播放。", "Go back to Home and pick a video to play."));
             return;
         }
         Video v = p.video;
         circleButton(c, 44, TOPBAR_Y, 30, "arrow_back", 26, SURFACE2, TEXT);
         ArrayList<String> titleLines = wrap(v.title, 15, 650, 150, 2);
         float blockH = titleLines.size() * 19.5f + 5f + 14.4f;
-        float ty = TOPBAR_Y - blockH / 2f + 1f;
+        float ty = TOPBAR_Y - blockH / 2f;
         for (String line : titleLines) {
             drawText(c, line, 84, ty, 15, 650, TEXT, 0, false);
             ty += 19.5f;
@@ -1455,17 +1497,17 @@ public class WatchView extends View {
         }
         if (p.error) {
             rr(c, 0, 82, 320, 262, 0, 0xB0000000);
-            drawText(c, "播放失败", 160, 132, 20, 650, WHITE, 1, false);
+            drawText(c, I18n.t("播放失败", "Playback failed"), 160, 132, 20, 650, WHITE, 1, false);
             ArrayList<String> ls = wrap(p.errorMsg == null ? "" : p.errorMsg, 13, 400, 250, 2);
             float y = 168;
             for (String line : ls) {
                 drawText(c, line, 160, y, 13, 400, 0xFFE6E8ED, 1, false);
                 y += 21;
             }
-            drawText(c, "轻点画面重试", 160, 222, 12.5f, 650, PRIMARY_HI, 1, false);
+            drawText(c, I18n.t("轻点画面重试", "Tap the screen to retry"), 160, 222, 12.5f, 650, PRIMARY_HI, 1, false);
         } else if (!p.infoLoaded) {
             rr(c, 0, 82, 320, 262, 0, 0x99000000);
-            drawText(c, "正在准备播放…", 160, 160, 16, 500, WHITE, 1, false);
+            drawText(c, I18n.t("正在准备播放…", "Preparing playback…"), 160, 160, 16, 500, WHITE, 1, false);
         }
         long dur = p.durationMs > 0 ? p.durationMs : (v.lengthSeconds > 0 ? v.lengthSeconds * 1000L : 0L);
         long pos = p.positionMs;
@@ -1484,7 +1526,7 @@ public class WatchView extends View {
     }
 
     private String backgroundListenLabel() {
-        return "后台收听 · " + (prefs.backgroundPlay() ? "已开启" : "已关闭");
+        return I18n.t("后台收听 · ", "Background play · ") + (prefs.backgroundPlay() ? I18n.t("已开启", "On") : I18n.t("已关闭", "Off"));
     }
 
     private int backgroundListenColor() {
@@ -1527,11 +1569,11 @@ public class WatchView extends View {
         Video v = p != null ? p.video : null;
         if (v == null) {
             circleButton(c, 44, TOPBAR_Y, 30, "arrow_back", 26, 0x33FFFFFF, WHITE);
-            drawText(c, "正在收听", 84, 17, 17, 650, TEXT, 0, true, 0, 1f);
-            drawText(c, fit(backgroundListenLabel(), 11, 500, 150), 84, 43, 11, 500,
+            drawText(c, I18n.t("正在收听", "Now listening"), 84, TOPBAR_Y - 21, 17, 650, TEXT, 0, true, 0, 1f);
+            drawText(c, fit(backgroundListenLabel(), 11, 500, 150), 84, TOPBAR_Y + 5, 11, 500,
                     backgroundListenColor(), 0, true, 0, 1f);
             circleButton(c, 276, TOPBAR_Y, 30, "more_horiz", 26, 0x33FFFFFF, WHITE);
-            drawEmpty(c, "还没有正在收听的视频", "从首页选一个视频，然后点耳机按钮切换到音频模式。");
+            drawEmpty(c, I18n.t("还没有正在收听的视频", "No audio playing"), I18n.t("从首页选一个视频，然后点耳机按钮切换到音频模式。", "Pick a video from Home, then tap the headphones button to switch to audio mode."));
             return;
         }
         float t = Math.max(0f, Math.min(1f, audioExpandT));
@@ -1550,14 +1592,14 @@ public class WatchView extends View {
         float titleY = lerp(230f, 276f, t);
         float authorY = lerp(252f, 299f, t);
         drawText(c, fit(v.title, 17, 650, 282), 160, titleY, 17, 650, TEXT, 1, true, 0, 1.2f);
-        String sub = p.error ? "播放失败" : (p.infoLoading ? "正在准备音频…" : v.author);
+        String sub = p.error ? I18n.t("播放失败", "Playback failed") : (p.infoLoading ? I18n.t("正在准备音频…", "Preparing audio…") : v.author);
         drawText(c, fit(sub, 12, 400, 282), 160, authorY, 12, 400, 0xFFD2D7E0, 1, true, 0, 1.2f);
 
         if (t < 0.995f) {
             int save = c.saveLayerAlpha(0f, 0f, 320f, 360f, Math.round(255f * (1f - t)), Canvas.ALL_SAVE_FLAG);
             circleButton(c, 44, TOPBAR_Y, 30, "arrow_back", 26, 0x33FFFFFF, WHITE);
-            drawText(c, "正在收听", 84, 17, 17, 650, TEXT, 0, true, 0, 1f);
-            drawText(c, fit(backgroundListenLabel(), 11, 500, 150), 84, 43, 11, 500,
+            drawText(c, I18n.t("正在收听", "Now listening"), 84, TOPBAR_Y - 21, 17, 650, TEXT, 0, true, 0, 1f);
+            drawText(c, fit(backgroundListenLabel(), 11, 500, 150), 84, TOPBAR_Y + 5, 11, 500,
                     backgroundListenColor(), 0, true, 0, 1f);
             circleButton(c, 276, TOPBAR_Y, 30, "more_horiz", 26, 0x33FFFFFF, WHITE);
 
@@ -1646,11 +1688,11 @@ public class WatchView extends View {
     // Details is a three-page horizontal pager: 0 channel, 1 comments, 2 up-next.
     private void drawDetails(Canvas c) {
         Video v = detailVideo();
-        String[] titles = {"频道", "评论", "接下来"};
+        String[] titles = {I18n.t("频道", "Channel"), I18n.t("评论", "Comments"), I18n.t("接下来", "Up next")};
         int page = Math.max(0, Math.min(2, detailsPage));
         drawTopbar(c, titles[page], true, "share", SURFACE2, TEXT);
         if (v == null) {
-            drawEmpty(c, "没有可显示的详情", "先从播放器进入详情。");
+            drawEmpty(c, I18n.t("没有可显示的详情", "No details to show"), I18n.t("先从播放器进入详情。", "Open details from the player first."));
             return;
         }
         c.save();
@@ -1725,12 +1767,12 @@ public class WatchView extends View {
         }
         drawText(c, fit(v.author, 19, 650, 172), 132, 104, 19, 650, TEXT, 0, false);
         String subs;
-        if (v.subCount >= 0) subs = formatViews(v.subCount) + " 位订阅者";
-        else if (activity.channelStatsLoading) subs = "正在加载订阅人数…";
-        else subs = "订阅人数暂时不可用";
+        if (v.subCount >= 0) subs = formatViews(v.subCount) + I18n.t(" 位订阅者", " subscribers");
+        else if (activity.channelStatsLoading) subs = I18n.t("正在加载订阅人数…", "Loading subscribers…");
+        else subs = I18n.t("订阅人数暂时不可用", "Subscribers: N/A");
         drawText(c, fit(subs, 13, 400, 172), 132, 132, 13, 400, TEXT2, 0, false);
         rr(c, 132, 154, 304, 204, 25, PRIMARY);
-        drawText(c, "订阅", 218, 167, 19, 650, ON_PRIMARY, 1, false);
+        drawText(c, I18n.t("订阅", "Subscribe"), 218, 167, 19, 650, ON_PRIMARY, 1, false);
 
         // Four large full-width capsules; the page scrolls vertically because
         // this spacious layout is taller than one 264px viewport.
@@ -1741,7 +1783,7 @@ public class WatchView extends View {
             rr(c, 16, top, 304, top + 60, 30, SURFACE);
             circle(c, 50, top + 30, 18, active ? 0xFF3A2A25 : 0xFF272B32);
             icon(c, icons[i], 50, top + 30.5f, 24, active ? PRIMARY_HI : TEXT);
-            String label = i == 0 ? (detailsLiked ? "已喜欢" : "喜欢") : i == 1 ? (prefs.isWatchLater(v.id) ? "已保存" : "稍后看") : i == 2 ? "下载" : "分享";
+            String label = i == 0 ? (detailsLiked ? I18n.t("已喜欢", "Liked") : I18n.t("喜欢", "Like")) : i == 1 ? (prefs.isWatchLater(v.id) ? I18n.t("已保存", "Saved") : I18n.t("稍后看", "Watch later")) : i == 2 ? I18n.t("下载", "Download") : I18n.t("分享", "Share");
             drawText(c, label, 84, top + 17, 20, 650, active ? PRIMARY_HI : TEXT, 0, false);
         }
         maxScroll = Math.max(0, (int) (228f + 3 * 76f + 60f) - 360 + 16);
@@ -1750,18 +1792,18 @@ public class WatchView extends View {
 
     private void drawDetailsComments(Canvas c) {
         if (activity.commentsLoading && (activity.comments == null || activity.comments.isEmpty())) {
-            drawText(c, "正在加载评论…", 160, 130, 17, 500, TEXT2, 1, false);
+            drawText(c, I18n.t("正在加载评论…", "Loading comments…"), 160, 130, 17, 500, TEXT2, 1, false);
             maxScroll = 0;
             return;
         }
         if (activity.commentsError != null && (activity.comments == null || activity.comments.isEmpty())) {
-            drawText(c, "评论加载失败", 160, 126, 20, 650, TEXT, 1, false);
-            drawText(c, "轻点重试", 160, 168, 15, 650, PRIMARY, 1, false);
+            drawText(c, I18n.t("评论加载失败", "Can't load comments"), 160, 126, 20, 650, TEXT, 1, false);
+            drawText(c, I18n.t("轻点重试", "Tap to retry"), 160, 168, 15, 650, PRIMARY, 1, false);
             maxScroll = 0;
             return;
         }
         if (activity.comments == null || activity.comments.isEmpty()) {
-            drawText(c, "还没有评论", 160, 140, 17, 500, TEXT2, 1, false);
+            drawText(c, I18n.t("还没有评论", "No comments yet"), 160, 140, 17, 500, TEXT2, 1, false);
             maxScroll = 0;
             return;
         }
@@ -1797,7 +1839,7 @@ public class WatchView extends View {
             }
             icon(c, "thumb_up", 78, ly + 14, 18, TEXT3);
             drawText(c, String.valueOf(ci.likeCount), 92, ly + 6, 13.5f, 500, TEXT3, 0, false);
-            drawText(c, "回复", 140, ly + 6, 13.5f, 500, TEXT3, 0, false);
+            drawText(c, I18n.t("回复", "Reply"), 140, ly + 6, 13.5f, 500, TEXT3, 0, false);
             y = ly + 50f;
         }
         maxScroll = Math.max(0, (int) y - 360 + 16);
@@ -1807,7 +1849,7 @@ public class WatchView extends View {
     private void drawDetailsNext(Canvas c) {
         ArrayList<Video> next = nextVideosForDetails();
         if (next.isEmpty()) {
-            drawText(c, "暂无接下来的视频", 160, 132, 17, 500, TEXT2, 1, false);
+            drawText(c, I18n.t("暂无接下来的视频", "Nothing up next"), 160, 132, 17, 500, TEXT2, 1, false);
             maxScroll = 0;
             return;
         }
@@ -1908,21 +1950,70 @@ public class WatchView extends View {
     }
 
     private String formatViews(long n) {
+        if (I18n.isEnglish()) {
+            if (n >= 1000000000L) return String.format(Locale.US, "%.1fB", n / 1000000000.0);
+            if (n >= 1000000L) return String.format(Locale.US, "%.1fM", n / 1000000.0);
+            if (n >= 1000L) return String.format(Locale.US, "%.1fK", n / 1000.0);
+            return String.valueOf(n);
+        }
         if (n >= 100000000L) return String.format(Locale.US, "%.1f亿", n / 100000000.0);
         if (n >= 10000L) return String.format(Locale.US, "%.1f万", n / 10000.0);
         return String.valueOf(n);
     }
 
     // ------------------------------------------------------------------ SETTINGS
+    /**
+     * Full-page quality picker. The old compact dialog was too small to read on
+     * the 320x360 display; four large cards fit on this page without scrolling.
+     */
+    private void drawQuality(Canvas c) {
+        drawTopbar(c, I18n.t("默认画质", "Video quality"), true, null, 0, 0);
+        c.save();
+        c.clipRect(0, CONTENT_TOP, 320, 360);
+        final String[] labels = {
+                I18n.t("自动（约 360p）", "Auto (~360p)"),
+                "240p", "360p", "480p"
+        };
+        int cur = prefs.quality();
+        if (cur < 0 || cur >= labels.length) cur = 0;
+        for (int i = 0; i < labels.length; i++) {
+            float y = 84f + i * 70f;
+            boolean selected = i == cur;
+            rr(c, 16, y, 304, y + 64, 22, selected ? PRIMARY_CONTAINER : SURFACE2);
+            drawText(c, labels[i], 32, textCenterTop(y + 32f, 22f), 22, 660, selected ? ON_PRIMARY_CONTAINER : TEXT, 0, false);
+            if (selected) {
+                circle(c, 274, y + 32, 14, PRIMARY);
+                icon(c, "check", 274, y + 32, 21, ON_PRIMARY);
+            } else {
+                icon(c, "radio_button_unchecked", 274, y + 32, 26, TEXT3);
+            }
+        }
+        maxScroll = 0;
+        c.restore();
+    }
+
+    private void tapQuality(float x, float y) {
+        if (inCircle(x, y, 44, TOPBAR_Y, 38)) { setScreenBack(SC_SETTINGS); return; }
+        if (y < 84f || y > 358f) return;
+        int idx = (int) ((y - 84f) / 70f);
+        if (idx < 0 || idx >= 4) return;
+        if (y <= 84f + idx * 70f + 64f) {
+            activity.applyQuality(idx);
+        }
+    }
+
     private void drawSettingCard(Canvas c, float y, float h, String label, String value, String sub, boolean chevron) {
         rr(c, 12, y, 308, y + h, 22, 0xFF17191E);
-        drawText(c, label, 28, y + 20, 20, 700, TEXT, 0, false);
+        // Cards without a subtitle have a single header row: centre it in the
+        // card instead of leaving it visibly high with dead space underneath.
+        float headerCenter = sub == null ? y + h / 2f : y + 35.5f;
+        drawText(c, label, 28, textCenterTop(headerCenter, 20), 20, 700, TEXT, 0, false);
         int vc;
-        if ("关".equals(value)) vc = 0xFFFF5A5F;
-        else if ("版本".equals(label)) vc = TEXT2;
+        if (I18n.t("关", "Off").equals(value)) vc = 0xFFFF5A5F;
+        else if (I18n.t("版本", "Version").equals(label)) vc = TEXT2;
         else vc = PRIMARY;
-        drawText(c, value, chevron ? 268 : 288, y + 22, 17, 700, vc, 2, false);
-        if (chevron) icon(c, "chevron_right", 292, y + 40, 22, TEXT3);
+        drawText(c, value, chevron ? 268 : 288, textCenterTop(headerCenter, 17), 17, 700, vc, 2, false);
+        if (chevron) icon(c, "chevron_right", 292, headerCenter, 22, TEXT3);
         if (sub != null) {
             ArrayList<String> lines = wrap(sub, 14, 400, 246, 3);
             float sy = y + 58;
@@ -1935,16 +2026,19 @@ public class WatchView extends View {
 
     private void drawSettings(Canvas c) {
         circleButton(c, 44, TOPBAR_Y, 30, "arrow_back", 26, SURFACE2, TEXT);
-        drawText(c, "设置", 304, TOPBAR_Y - 15, 24, 700, TEXT, 2, false);
+        drawText(c, I18n.t("设置", "Settings"), 304, TOPBAR_Y - 17, 24, 700, TEXT, 2, false);
         c.save();
         c.clipRect(0, CONTENT_TOP, 320, 360);
         c.translate(0, -scrollY);
-        drawSettingCard(c, 84, 80, "默认画质", prefs.qualityLabel(), null, true);
-        drawSettingCard(c, 174, 114, "后台收听", prefs.backgroundPlay() ? "开" : "关",
-                "离开应用或息屏后继续播放声音。\n会更耗电。", false);
-        drawSettingCard(c, 298, 80, "自动连播", prefs.autoPlay() ? "开" : "关", null, false);
-        drawSettingCard(c, 388, 80, "版本", "0.5.5", null, false);
-        maxScroll = Math.max(0, 388 + 80 - 360 + 16);
+        drawSettingCard(c, 84, 80, I18n.t("默认画质", "Video quality"), prefs.qualityLabel(), null, true);
+        drawSettingCard(c, 174, 80, I18n.t("语言", "Language"), I18n.isEnglish() ? "English" : I18n.t("中文", "Chinese"), null, false);
+        drawSettingCard(c, 264, 94, I18n.t("仅 Wi-Fi 播放", "Wi-Fi only"), prefs.wifiOnly() ? I18n.t("开", "On") : I18n.t("关", "Off"),
+                I18n.t("使用移动网络时禁止开始播放。", "Block playback on mobile data."), false);
+        drawSettingCard(c, 368, 140, I18n.t("后台收听", "Background play"), prefs.backgroundPlay() ? I18n.t("开", "On") : I18n.t("关", "Off"),
+                I18n.t("离开应用或息屏后继续播放声音。\n会更耗电。", "Keep audio playing after you leave or the screen is off.\nUses more battery."), false);
+        drawSettingCard(c, 518, 80, I18n.t("自动连播", "Autoplay"), prefs.autoPlay() ? I18n.t("开", "On") : I18n.t("关", "Off"), null, false);
+        drawSettingCard(c, 608, 80, I18n.t("版本", "Version"), "0.6.0", null, false);
+        maxScroll = Math.max(0, 608 + 80 - 360 + 16);
         if (scrollY > maxScroll) scrollY = maxScroll;
         c.restore();
     }
@@ -1960,24 +2054,24 @@ public class WatchView extends View {
                 c.drawBitmap(g, null, new RectF(112, 36, 208, 132), bitmapPaint);
             }
             String name = google.accountName();
-            if (name == null || name.length() == 0) name = "Google 账号";
+            if (name == null || name.length() == 0) name = I18n.t("Google 账号", "Google Account");
             drawText(c, fit(name, 21, 650, 288), 160, 142, 21, 650, TEXT, 1, false);
-            drawText(c, "已登录 Google 账号", 160, 176, 12, 400, TEXT2, 1, false);
+            drawText(c, I18n.t("已登录 Google 账号", "Signed in to your Google Account"), 160, 176, 12, 400, TEXT2, 1, false);
             rr(c, 40, 206, 280, 262, 28, PRIMARY);
-            drawText(c, "查看订阅", 160, 222.5f, 18, 650, ON_PRIMARY, 1, false);
+            drawText(c, I18n.t("查看订阅", "View subscriptions"), 160, 222.5f, 18, 650, ON_PRIMARY, 1, false);
             rr(c, 40, 276, 280, 332, 28, SURFACE2);
-            drawText(c, logoutBusy ? "正在退出…" : "退出登录", 160, 292.5f, 18, 650, TEXT, 1, false);
+            drawText(c, logoutBusy ? I18n.t("正在退出…", "Signing out…") : I18n.t("退出登录", "Sign out"), 160, 292.5f, 18, 650, TEXT, 1, false);
             return;
         }
         if (deviceStart != null) {
-            drawText(c, "在手机上打开", 160, 92, 13, 400, TEXT2, 1, false);
+            drawText(c, I18n.t("在手机上打开", "Open on your phone"), 160, 92, 13, 400, TEXT2, 1, false);
             drawText(c, "google.com/device", 160, 116, 18, 650, BLUE, 1, false);
-            drawText(c, "输入这个验证码", 160, 148, 13, 400, TEXT2, 1, false);
+            drawText(c, I18n.t("输入这个验证码", "Enter this code"), 160, 148, 13, 400, TEXT2, 1, false);
             rr(c, 28, 172, 292, 250, 22, SURFACE2);
             drawText(c, fit(deviceStart.userCode, 27, 650, 248), 160, 190, 27, 650, TEXT, 1, false);
-            drawText(c, "等待授权…", 160, 262, 13, 650, PRIMARY_HI, 1, false);
+            drawText(c, I18n.t("等待授权…", "Waiting for approval…"), 160, 262, 13, 650, PRIMARY_HI, 1, false);
             rr(c, 40, 300, 280, 348, 24, SURFACE2);
-            drawText(c, "取消", 160, 311, 15, 600, TEXT, 1, false);
+            drawText(c, I18n.t("取消", "Cancel"), 160, 311, 15, 600, TEXT, 1, false);
             return;
         }
         // Minimal sign-in landing: a big Google G and one big button.
@@ -1997,7 +2091,7 @@ public class WatchView extends View {
         }
         boolean busy = loginStarting;
         rr(c, 32, 236, 288, 312, 38, busy ? SURFACE2 : PRIMARY);
-        String label = busy ? "正在获取验证码…" : "使用谷歌登录";
+        String label = busy ? I18n.t("正在获取验证码…", "Requesting code…") : I18n.t("使用谷歌登录", "Sign in with Google");
         drawText(c, label, 160, busy ? 264 : 259, busy ? 16 : 21, 650, busy ? TEXT2 : ON_PRIMARY, 1, false);
     }
 
@@ -2037,6 +2131,7 @@ public class WatchView extends View {
             case SC_AUDIO: drawAudio(canvas); break;
             case SC_DETAILS: drawDetails(canvas); break;
             case SC_SETTINGS: drawSettings(canvas); break;
+            case SC_QUALITY: drawQuality(canvas); break;
             case SC_LOGIN: drawLogin(canvas); break;
             case SC_LIST: drawList(canvas); break;
             default: drawHome(canvas);
@@ -2213,6 +2308,7 @@ public class WatchView extends View {
             case SC_AUDIO: tapAudio(x, y); break;
             case SC_DETAILS: tapDetails(x, y); break;
             case SC_SETTINGS: tapSettings(x, y); break;
+            case SC_QUALITY: tapQuality(x, y); break;
             case SC_LOGIN: tapLogin(x, y); break;
             case SC_LIST: tapList(x, y); break;
         }
@@ -2254,7 +2350,7 @@ public class WatchView extends View {
         } else if (idx == 3 || idx == 4) {
             if (!google.isLoggedIn()) {
                 setScreen(SC_LOGIN);
-                activity.toast("请先登录 Google 账号");
+                activity.toast(I18n.t("请先登录 Google 账号", "Sign in with your Google Account first"));
             } else {
                 openList(idx == 3 ? 4 : 5);
             }
@@ -2374,7 +2470,7 @@ public class WatchView extends View {
         float ly = y + scrollY;
         if (detailsPage == 0) {
             if (inRect(x, ly, 132, 154, 304, 204)) {
-                activity.toast("订阅功能将在后续版本开放");
+                activity.toast(I18n.t("订阅功能将在后续版本开放", "Subscriptions are coming in a future version"));
                 return;
             }
             for (int i = 0; i < 4; i++) {
@@ -2382,13 +2478,14 @@ public class WatchView extends View {
                 if (inRect(x, ly, 16, top, 304, top + 60)) {
                     if (i == 0) {
                         detailsLiked = !detailsLiked;
+                        prefs.setLiked(v.id, detailsLiked);
                         invalidate();
                     } else if (i == 1) {
                         boolean saved = prefs.toggleWatchLater(v);
-                        activity.toast(saved ? "已加入稍后看" : "已从稍后看移除");
+                        activity.toast(saved ? I18n.t("已加入稍后看", "Added to Watch later") : I18n.t("已从稍后看移除", "Removed from Watch later"));
                         invalidate();
                     } else if (i == 2) {
-                        activity.toast("离线下载将在后续版本开放");
+                        activity.toast(I18n.t("离线下载将在后续版本开放", "Offline downloads are coming in a future version"));
                     } else {
                         activity.shareVideo(v);
                     }
@@ -2421,9 +2518,11 @@ public class WatchView extends View {
     private void tapSettings(float x, float y) {
         if (inCircle(x, y, 44, TOPBAR_Y, 38)) { setScreenBack(SC_BROWSE); return; }
         float ly = y + scrollY;
-        if (ly >= 84 && ly < 164) { activity.showQualityDialog(); return; }
-        if (ly >= 174 && ly < 288) { activity.toggleBackgroundListen(); return; }
-        if (ly >= 298 && ly < 378) { prefs.setAutoPlay(!prefs.autoPlay()); invalidate(); return; }
+        if (ly >= 84 && ly < 164) { setScreen(SC_QUALITY); return; }
+        if (ly >= 174 && ly < 254) { activity.toggleLanguage(); return; }
+        if (ly >= 264 && ly < 358) { prefs.setWifiOnly(!prefs.wifiOnly()); invalidate(); return; }
+        if (ly >= 368 && ly < 508) { activity.toggleBackgroundListen(); return; }
+        if (ly >= 518 && ly < 598) { prefs.setAutoPlay(!prefs.autoPlay()); invalidate(); return; }
     }
 
     private void tapLogin(float x, float y) {

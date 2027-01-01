@@ -22,6 +22,9 @@ public class Prefs {
         v.id = o.optString("id");
         v.title = o.optString("title");
         v.author = o.optString("author");
+        v.channelId = o.optString("channelId");
+        v.authorAvatar = o.optString("authorAvatar");
+        v.subCount = o.optLong("subCount", -1L);
         v.lengthSeconds = o.optInt("lengthSeconds");
         v.durationText = Video.formatDuration(v.lengthSeconds);
         v.thumbnailUrl = o.optString("thumbnailUrl");
@@ -38,6 +41,9 @@ public class Prefs {
             o.put("id", v.id);
             o.put("title", v.title);
             o.put("author", v.author);
+            o.put("channelId", v.channelId);
+            o.put("authorAvatar", v.authorAvatar);
+            o.put("subCount", v.subCount);
             o.put("lengthSeconds", v.lengthSeconds);
             o.put("thumbnailUrl", v.thumbnailUrl);
             o.put("publishedText", v.publishedText);
@@ -133,6 +139,30 @@ public class Prefs {
         sp.edit().putString("recent_searches", arr.toString()).apply();
     }
 
+    /**
+     * Last successful home/trending feed. It is shown immediately on the next
+     * launch and when offline, then refreshed in the background. Contains only
+     * public card metadata, never tokens or playback URLs.
+     */
+    public List<Video> getFeedCache(String key) {
+        if (key == null || key.length() == 0) return new ArrayList<>();
+        return readList("feed_" + key);
+    }
+
+    public void saveFeedCache(String key, List<Video> list) {
+        if (key == null || key.length() == 0 || list == null) return;
+        List<Video> copy = new ArrayList<>();
+        for (int i = 0; i < list.size() && i < 32; i++) {
+            Video v = list.get(i);
+            if (v != null && v.id != null && v.id.length() > 0) copy.add(v);
+        }
+        writeList("feed_" + key, copy);
+    }
+
+    public void clearFeedCaches() {
+        sp.edit().remove("feed_home").remove("feed_trending").apply();
+    }
+
     public boolean autoPlay() {
         return sp.getBoolean("auto_play", true);
     }
@@ -150,15 +180,55 @@ public class Prefs {
     }
 
     public boolean wifiOnly() {
-        return sp.getBoolean("wifi_only", true);
+        return sp.getBoolean("wifi_only", false);
     }
 
     public void setWifiOnly(boolean v) {
         sp.edit().putBoolean("wifi_only", v).apply();
     }
 
+    /** Local like state for the current build (does not write to YouTube). */
+    private List<String> likedIds() {
+        List<String> out = new ArrayList<>();
+        String raw = sp.getString("liked_local", "");
+        if (raw == null || raw.length() == 0) return out;
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                String id = arr.optString(i, "");
+                if (id.length() > 0) out.add(id);
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    public boolean isLiked(String id) {
+        if (id == null || id.length() == 0) return false;
+        return likedIds().contains(id);
+    }
+
+    public void setLiked(String id, boolean liked) {
+        if (id == null || id.length() == 0) return;
+        List<String> ids = likedIds();
+        ids.remove(id);
+        if (liked) ids.add(0, id);
+        while (ids.size() > 200) ids.remove(ids.size() - 1);
+        JSONArray arr = new JSONArray();
+        for (String s : ids) arr.put(s);
+        sp.edit().putString("liked_local", arr.toString()).apply();
+    }
+
     public int quality() {
         return sp.getInt("quality", 0);
+    }
+
+    public boolean english() {
+        return sp.getBoolean("english_ui", false);
+    }
+
+    public void setEnglish(boolean v) {
+        sp.edit().putBoolean("english_ui", v).apply();
     }
 
     public void setQuality(int v) {
@@ -167,11 +237,11 @@ public class Prefs {
 
     public String qualityLabel() {
         switch (quality()) {
-            case 0: return "自动 · 360p";
+            case 0: return I18n.t("自动 · 360p", "Auto");
             case 1: return "240p";
             case 2: return "360p";
             case 3: return "480p";
-            default: return "自动 · 360p";
+            default: return I18n.t("自动 · 360p", "Auto");
         }
     }
 
@@ -222,6 +292,7 @@ public class Prefs {
 
     public void clearGoogleSession() {
         sp.edit().remove("google_refresh").remove("google_access").remove("google_expiry")
-                .remove("google_name").remove("google_avatar").apply();
+                .remove("google_name").remove("google_avatar")
+                .remove("feed_home").remove("feed_trending").apply();
     }
 }
