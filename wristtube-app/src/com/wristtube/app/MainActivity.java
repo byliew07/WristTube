@@ -74,6 +74,7 @@ public class MainActivity extends Activity {
     public List<CommentItem> comments = new ArrayList<>();
     public boolean commentsLoading = false;
     public String commentsError = null;
+    public boolean commentsUnavailable = false;
     public boolean channelStatsLoading = false;
     private int channelStatsSeq = 0;
 
@@ -204,11 +205,12 @@ public class MainActivity extends Activity {
         root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         watch = new WatchView(this);
-        root.addView(watch, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-
         videoView = new VideoView(this);
         videoView.setVisibility(View.GONE);
+        // Video is the bottom layer; the (transparent in player mode) WatchView
+        // draws the fullscreen controls above it, and the spinner sits on top.
         root.addView(videoView, new FrameLayout.LayoutParams(0, 0));
+        root.addView(watch, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         bufferingView = new BufferingOverlay(this);
         bufferingView.setVisibility(View.GONE);
         root.addView(bufferingView, new FrameLayout.LayoutParams(0, 0));
@@ -274,18 +276,31 @@ public class MainActivity extends Activity {
         int areaW = w;
         int areaH = (int) (h * 180f / 360f);
         int areaTop = (int) (h * 82f / 360f);
-        // Fit the real video aspect ratio inside the 320x180 player area and
-        // center it. Square (360x360) music/Topic videos would otherwise sit
-        // flush-left inside a 16:9 SurfaceView, looking crooked and leaving a
-        // huge black block on the right.
         int vidW, vidH;
         float aspect = videoAspect > 0f ? videoAspect : 16f / 9f;
-        if (aspect >= (float) areaW / areaH) {
-            vidW = areaW;
-            vidH = Math.round(areaW / aspect);
+        boolean fullscreen = watch != null && watch.getScreen() == WatchView.SC_PLAYER;
+        if (fullscreen) {
+            // Player: use the whole screen as the stage, but fit the video by its
+            // real aspect ratio (letterboxed where needed) so nothing is cropped.
+            areaW = w;
+            areaH = h;
+            areaTop = 0;
+            if (aspect >= (float) areaW / areaH) {
+                vidW = areaW;
+                vidH = Math.round(areaW / aspect);
+            } else {
+                vidH = areaH;
+                vidW = Math.round(areaH * aspect);
+            }
         } else {
-            vidH = areaH;
-            vidW = Math.round(areaH * aspect);
+            // Other screens (audio/loading): fit and center inside the old area.
+            if (aspect >= (float) areaW / areaH) {
+                vidW = areaW;
+                vidH = Math.round(areaW / aspect);
+            } else {
+                vidH = areaH;
+                vidW = Math.round(areaH * aspect);
+            }
         }
         int left = (areaW - vidW) / 2;
         int top = areaTop + (areaH - vidH) / 2;
@@ -470,8 +485,9 @@ public class MainActivity extends Activity {
         }
         VideoView nv = new VideoView(this);
         nv.setVisibility(View.GONE);
-        int idx = bufferingView != null ? root.indexOfChild(bufferingView) : root.getChildCount();
-        root.addView(nv, idx, new FrameLayout.LayoutParams(0, 0));
+        // Keep video at the bottom: WatchView must stay above it so its player
+        // controls can be drawn as an overlay.
+        root.addView(nv, 0, new FrameLayout.LayoutParams(0, 0));
         videoView = nv;
         setupVideoView();
         updateVideoBounds();
@@ -503,7 +519,6 @@ public class MainActivity extends Activity {
     private void setVideoSurfaceVisible(boolean visible) {
         if (videoView == null) return;
         videoView.setVisibility(visible ? View.VISIBLE : View.GONE);
-        if (visible) videoView.bringToFront();
     }
 
     private void keepScreenOn(boolean on) {
@@ -857,6 +872,12 @@ public class MainActivity extends Activity {
         if (watch != null) watch.onLanguageChanged();
         refreshBackgroundListenService();
         if (watch != null) watch.invalidate();
+    }
+
+    public void toggleFont() {
+        if (prefs == null) return;
+        prefs.setSystemFont(!prefs.systemFont());
+        if (watch != null) watch.onFontChanged();
     }
 
     private void startBackgroundListenService() {
@@ -1616,6 +1637,7 @@ public class MainActivity extends Activity {
         comments = new ArrayList<>();
         commentsLoading = true;
         commentsError = null;
+        commentsUnavailable = false;
         channelStatsLoading = true;
         watch.setScreen(WatchView.SC_DETAILS);
         watch.invalidate();
@@ -1650,6 +1672,20 @@ public class MainActivity extends Activity {
                             comments = list;
                             commentsLoading = false;
                             commentsError = null;
+                            commentsUnavailable = false;
+                            if (watch.getScreen() == WatchView.SC_DETAILS) watch.invalidate();
+                        }
+                    });
+                } catch (final Backend.CommentsUnavailableException e) {
+                    handler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (activityDestroyed) return;
+                            if (seq != commentsSeq) return;
+                            comments = new ArrayList<>();
+                            commentsLoading = false;
+                            commentsError = null;
+                            commentsUnavailable = true;
                             if (watch.getScreen() == WatchView.SC_DETAILS) watch.invalidate();
                         }
                     });
@@ -1661,6 +1697,7 @@ public class MainActivity extends Activity {
                             if (seq != commentsSeq) return;
                             comments = new ArrayList<>();
                             commentsLoading = false;
+                            commentsUnavailable = false;
                             commentsError = I18n.t("评论加载失败", "Can't load comments");
                             if (watch.getScreen() == WatchView.SC_DETAILS) watch.invalidate();
                         }
@@ -1675,6 +1712,7 @@ public class MainActivity extends Activity {
         comments = new ArrayList<>();
         commentsLoading = true;
         commentsError = null;
+        commentsUnavailable = false;
         if (watch != null) watch.invalidate();
         loadComments(detailsVideo.id);
     }

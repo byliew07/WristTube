@@ -15,6 +15,25 @@ import java.util.List;
 
 /** Minimal Invidious API client (public instances; no login). */
 public class Backend {
+    /** HTTP error that keeps the status code and body so callers can classify it. */
+    public static class HttpStatusException extends Exception {
+        public final int code;
+        public final String body;
+
+        HttpStatusException(int code, String body) {
+            super("HTTP " + code);
+            this.code = code;
+            this.body = body == null ? "" : body;
+        }
+    }
+
+    /** The video has comments turned off or its comments are not available. */
+    public static class CommentsUnavailableException extends Exception {
+        CommentsUnavailableException() {
+            super("Comments unavailable");
+        }
+    }
+
     private static final String UA = "Mozilla/5.0 (Linux; Android 8.1; WristTube) AppleWebKit/537.36 Chrome/126 Mobile Safari/537.36";
     private static final String[] INSTANCES = {
             "http://inv.violethair.org",
@@ -112,14 +131,14 @@ public class Backend {
             conn.setRequestProperty("Accept", "application/json,text/plain,*/*");
             int code = conn.getResponseCode();
             InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
-            if (is == null) throw new Exception("HTTP " + code);
+            if (is == null) throw new HttpStatusException(code, "");
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];
             int n;
             while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
             is.close();
             String body = new String(bos.toByteArray(), "UTF-8");
-            if (code < 200 || code >= 400) throw new Exception("HTTP " + code);
+            if (code < 200 || code >= 400) throw new HttpStatusException(code, body);
             return body;
         } finally {
             if (conn != null) conn.disconnect();
@@ -547,11 +566,20 @@ public class Backend {
 
     public static List<CommentItem> fetchComments(String videoId) throws Exception {
         Exception last = null;
+        boolean unavailable = false;
         for (String base : orderedInstances()) {
             try {
                 String body = httpGet(base + "/api/v1/comments/" + URLEncoder.encode(videoId, "UTF-8"), 4000, 12000);
                 JSONObject o = new JSONObject(body);
                 JSONArray arr = o.optJSONArray("comments");
+                if (arr == null) {
+                    // Some Invidious versions report disabled comments in a 200 response.
+                    String err = o.optString("error", "").toLowerCase();
+                    if (err.contains("comment") || err.contains("disabled") || err.contains("unavailable")) {
+                        unavailable = true;
+                        continue;
+                    }
+                }
                 List<CommentItem> out = new ArrayList<>();
                 if (arr != null) {
                     for (int i = 0; i < arr.length() && out.size() < 12; i++) {
@@ -568,10 +596,16 @@ public class Backend {
                 }
                 preferred = base;
                 return out;
+            } catch (HttpStatusException e) {
+                last = e;
+                // Invidious answers 404 with {"error":"Comments not found."} when
+                // YouTube comments are disabled, not when the network failed.
+                if (e.code == 404 || e.code == 410) unavailable = true;
             } catch (Exception e) {
                 last = e;
             }
         }
+        if (unavailable) throw new CommentsUnavailableException();
         throw new Exception(I18n.t("评论加载失败", "Can't load comments"));
     }
 }

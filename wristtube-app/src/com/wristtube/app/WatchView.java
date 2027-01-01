@@ -30,6 +30,7 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -76,8 +77,8 @@ public class WatchView extends View {
     private static final float HOME_COVER_H = 162f;
     private static final float HOME_CARD_PITCH = 304f;
     // Audio page: normal cover and the enlarged cover after tapping it.
-    private static final float AUD_COVER_L = 82f, AUD_COVER_T = 64f, AUD_COVER_R = 238f, AUD_COVER_B = 220f;
-    private static final float AUD_BIG_L = 48f, AUD_BIG_T = 28f, AUD_BIG_R = 272f, AUD_BIG_B = 252f;
+    private static final float AUD_COVER_L = 82f, AUD_COVER_T = 38f, AUD_COVER_R = 238f, AUD_COVER_B = 194f;
+    private static final float AUD_BIG_L = 48f, AUD_BIG_T = 18f, AUD_BIG_R = 272f, AUD_BIG_B = 242f;
     private static final float AUD_CTRL_Y = 316f;
 
 
@@ -89,7 +90,10 @@ public class WatchView extends View {
     private final ArrayList<String> iconNames = new ArrayList<>();
     private final HashMap<String, Integer> icons = new HashMap<>();
     private final HashMap<String, Paint> paints = new HashMap<>();
-    private Typeface googleTypeface, notoBold, notoMedium, notoRegular, iconTypeface;
+    private Typeface googleTypeface, notoBold, notoMedium, notoRegular, iconTypeface, cjkTypeface;
+    private Paint cjkProbe;
+    private final HashMap<Integer, Boolean> cjkCoverage = new HashMap<>();
+    private boolean useSystemFont = false;
     private final Paint shapePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint clipPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -157,6 +161,7 @@ public class WatchView extends View {
     // details
     private int detailsPage = 0;
     private boolean detailsLiked = false;
+    private final HashSet<String> expandedComments = new HashSet<>();
     private boolean pagerDragging = false;
     private float detailsDragDx = 0f;
     private ValueAnimator pagerAnim;
@@ -167,6 +172,36 @@ public class WatchView extends View {
     private boolean audioExpanded = false;
     private float audioExpandT = 0f;
     private ValueAnimator audioExpandAnim;
+
+    // video player: video fills the screen; chrome is an overlay that toggles on tap
+    private boolean playerControlsVisible = true;
+    private boolean renderingSnapshot = false;
+    private String cachedAppVersion = null;
+    private static final long PLAYER_CHROME_TIMEOUT_MS = 5000L;
+    private final Runnable playerChromeHideRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (screen != SC_PLAYER || !playerControlsVisible) return;
+            playerControlsVisible = false;
+            invalidate();
+        }
+    };
+
+    /** Restart the five-second auto-hide countdown for the overlay controls. */
+    private void schedulePlayerChromeHide() {
+        removeCallbacks(playerChromeHideRunnable);
+        postDelayed(playerChromeHideRunnable, PLAYER_CHROME_TIMEOUT_MS);
+    }
+
+    private void cancelPlayerChromeHide() {
+        removeCallbacks(playerChromeHideRunnable);
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        cancelPlayerChromeHide();
+        super.onDetachedFromWindow();
+    }
 
     public WatchView(MainActivity activity) {
         super(activity);
@@ -181,6 +216,7 @@ public class WatchView extends View {
         minFlingVelocity = vc.getScaledMinimumFlingVelocity();
         maxFlingVelocity = vc.getScaledMaximumFlingVelocity();
         transitionInterpolator = AnimationUtils.loadInterpolator(activity, android.R.interpolator.fast_out_slow_in);
+        useSystemFont = prefs.systemFont();
         loadFonts();
         loadIcons();
         loadHome(0);
@@ -218,7 +254,12 @@ public class WatchView extends View {
             try {
                 Bitmap bmp = Bitmap.createBitmap(320, 360, Bitmap.Config.ARGB_8888);
                 Canvas c = new Canvas(bmp);
-                drawScreen(c);
+                renderingSnapshot = true;
+                try {
+                    drawScreen(c);
+                } finally {
+                    renderingSnapshot = false;
+                }
                 transitionBitmap = bmp;
                 animated = true;
             } catch (Throwable ignored) {
@@ -236,10 +277,17 @@ public class WatchView extends View {
         }
         scrollY = 0;
         maxScroll = 0;
+        if (s == SC_PLAYER) {
+            playerControlsVisible = true;
+            schedulePlayerChromeHide();
+        } else {
+            cancelPlayerChromeHide();
+        }
         if (s == SC_DETAILS) {
             detailsPage = 0;
             Video dv = detailVideo();
             detailsLiked = dv != null && prefs.isLiked(dv.id);
+            expandedComments.clear();
             detailsDragDx = 0f;
             pagerDragging = false;
         }
@@ -364,9 +412,31 @@ public class WatchView extends View {
         } catch (Throwable t) {
             iconTypeface = null;
         }
-        notoRegular = Typeface.create("sans-serif", Typeface.NORMAL);
-        notoMedium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
-        notoBold = Typeface.create("sans-serif", Typeface.BOLD);
+        try {
+            cjkTypeface = Typeface.createFromAsset(getContext().getAssets(), "fonts/NotoSansSC-UI-VF.ttf");
+        } catch (Throwable t) {
+            cjkTypeface = null;
+        }
+        cjkProbe = null;
+        if (cjkTypeface != null) {
+            cjkProbe = new Paint(Paint.ANTI_ALIAS_FLAG);
+            cjkProbe.setTypeface(cjkTypeface);
+            cjkProbe.setTextSize(24f);
+        }
+        Typeface fallback = Typeface.DEFAULT;
+        notoRegular = safeSystemTypeface("sans-serif", Typeface.NORMAL, fallback);
+        notoMedium = safeSystemTypeface("sans-serif-medium", Typeface.NORMAL, notoRegular);
+        notoBold = safeSystemTypeface("sans-serif", Typeface.BOLD, notoRegular);
+    }
+
+    /** Some watch firmware lacks a named family/style; keep a guaranteed fallback. */
+    private Typeface safeSystemTypeface(String family, int style, Typeface fallback) {
+        try {
+            Typeface t = Typeface.create(family, style);
+            return t != null ? t : fallback;
+        } catch (Throwable t) {
+            return fallback;
+        }
     }
 
     private void loadIcons() {
@@ -408,7 +478,18 @@ public class WatchView extends View {
         if ("icon".equals(family)) {
             if (iconTypeface != null) p.setTypeface(iconTypeface);
             p.setTextAlign(Paint.Align.CENTER);
-        } else if ("noto".equals(family)) {
+        } else if ("cjk".equals(family) && !useSystemFont && cjkTypeface != null) {
+            // Bundled Noto Sans SC subset (GB2312 + common Traditional Chinese).
+            p.setTypeface(cjkTypeface);
+            if (Build.VERSION.SDK_INT >= 26) {
+                try {
+                    p.setFontVariationSettings("'wght' " + weight);
+                } catch (Throwable ignored) {
+                }
+            } else if (weight >= 600) {
+                p.setFakeBoldText(true);
+            }
+        } else if ("noto".equals(family) || "cjk".equals(family) || useSystemFont) {
             if (weight >= 600) p.setTypeface(notoBold);
             else if (weight >= 500) p.setTypeface(notoMedium);
             else p.setTypeface(notoRegular);
@@ -430,7 +511,23 @@ public class WatchView extends View {
     private static class Run {
         String seg;
         float w;
-        boolean cjk;
+        String family;
+    }
+
+    /** True when the bundled CJK subset contains this code point (cached). */
+    private boolean cjkHasGlyph(int cp) {
+        if (cjkTypeface == null || cjkProbe == null) return false;
+        Boolean cached = cjkCoverage.get(cp);
+        if (cached != null) return cached;
+        boolean ok;
+        try {
+            ok = cjkProbe.hasGlyph(new String(Character.toChars(cp)));
+        } catch (Throwable t) {
+            ok = false;
+        }
+        if (cjkCoverage.size() > 8192) cjkCoverage.clear();
+        cjkCoverage.put(cp, ok);
+        return ok;
     }
 
     private ArrayList<Run> runs(String s, float size, int weight) {
@@ -438,7 +535,7 @@ public class WatchView extends View {
         if (s == null || s.length() == 0) return out;
         size = size * TS;
         StringBuilder buf = new StringBuilder();
-        boolean curNoto = false;
+        String curFamily = null;
         boolean have = false;
         for (int i = 0; i < s.length(); ) {
             int cp = s.codePointAt(i);
@@ -446,24 +543,27 @@ public class WatchView extends View {
             if (cp >= 0x1F000 || cp == 0x200D || cp == 0xFE0E || cp == 0xFE0F || cp == 0x20E3
                     || (cp >= 0x2600 && cp <= 0x27BF) || (cp >= 0x2B00 && cp <= 0x2BFF)
                     || (cp >= 0x2300 && cp <= 0x23FF)) continue;
-            boolean noto = !isGoogleScript(cp);
-            if (have && noto != curNoto) {
-                addRun(out, buf.toString(), curNoto, size, weight);
+            String family;
+            if (useSystemFont) family = "noto";
+            else if (isGoogleScript(cp)) family = "google";
+            else family = (cjkTypeface != null && cjkHasGlyph(cp)) ? "cjk" : "noto";
+            if (have && !family.equals(curFamily)) {
+                addRun(out, buf.toString(), curFamily, size, weight);
                 buf.setLength(0);
             }
-            curNoto = noto;
+            curFamily = family;
             have = true;
             buf.appendCodePoint(cp);
         }
-        if (buf.length() > 0) addRun(out, buf.toString(), curNoto, size, weight);
+        if (buf.length() > 0) addRun(out, buf.toString(), curFamily, size, weight);
         return out;
     }
 
-    private void addRun(ArrayList<Run> out, String seg, boolean cjk, float size, int weight) {
+    private void addRun(ArrayList<Run> out, String seg, String family, float size, int weight) {
         Run r = new Run();
         r.seg = seg;
-        r.cjk = cjk;
-        r.w = paintFor(cjk ? "noto" : "google", weight, size, 0xFF000000).measureText(seg);
+        r.family = family;
+        r.w = paintFor(family, weight, size, 0xFF000000).measureText(seg);
         out.add(r);
     }
 
@@ -541,7 +641,7 @@ public class WatchView extends View {
         boolean hasCjk = false;
         for (Run r : rs) {
             total += r.w;
-            if (r.cjk) hasCjk = true;
+            if (!"google".equals(r.family)) hasCjk = true;
         }
         float start = x;
         if (align == 1) start = x - total / 2f;
@@ -566,7 +666,7 @@ public class WatchView extends View {
     private void drawRuns(Canvas c, ArrayList<Run> rs, float start, float baseline, float size, int weight, int color) {
         float x = start;
         for (Run r : rs) {
-            Paint p = paintFor(r.cjk ? "noto" : "google", weight, size, color);
+            Paint p = paintFor(r.family, weight, size, color);
             c.drawText(r.seg, x, baseline, p);
             x += r.w;
         }
@@ -647,19 +747,11 @@ public class WatchView extends View {
         circle(c, cx, y + 14, 11, on ? WHITE : TEXT2);
     }
 
-    private void drawProgress(Canvas c, float x0, float x1, float y, float pct, float h, boolean knob, float[] ticks) {
+    private void drawProgress(Canvas c, float x0, float x1, float y, float pct, float h, boolean knob) {
         rr(c, x0, y, x1, y + h, h / 2f, SURFACE3);
         pct = Math.max(0f, Math.min(1f, pct));
         float xf = x0 + (x1 - x0) * pct;
         if (pct > 0) rr(c, x0, y, xf, y + h, h / 2f, PRIMARY);
-        if (ticks != null) {
-            for (float t : ticks) {
-                float xx = x0 + (x1 - x0) * t;
-                shapePaint.setColor(0x8CFFFFFF);
-                shapePaint.setStrokeWidth(1f);
-                c.drawLine(xx, y - 2, xx, y + h + 2, shapePaint);
-            }
-        }
         if (knob && pct > 0) circle(c, xf, y + h / 2f, h + 2.2f, WHITE);
     }
 
@@ -822,7 +914,7 @@ public class WatchView extends View {
             drawText(c, I18n.t("继续观看", "Continue"), 54, y + 17, 12.5f, 650, WHITE, 0, false);
             if (pos > 0) {
                 float durMs = v.lengthSeconds > 0 ? v.lengthSeconds * 1000f : 1f;
-                drawProgress(c, 28, 292, y + HOME_COVER_H - 10, pos / durMs, 3, true, null);
+        drawProgress(c, 28, 292, y + HOME_COVER_H - 10, pos / durMs, 3, true);
             }
         }
         ArrayList<String> lines = wrapCached("card|" + v.id + "|" + v.title.hashCode(), v.title, 20, 650, 288, 2);
@@ -1013,6 +1105,14 @@ public class WatchView extends View {
     }
 
     public void onLanguageChanged() {
+        wrapCache.clear();
+        invalidate();
+    }
+
+    /** Rebuild cached Paints and text wraps after switching between bundled and system fonts. */
+    public void onFontChanged() {
+        useSystemFont = prefs.systemFont();
+        paints.clear();
         wrapCache.clear();
         invalidate();
     }
@@ -1470,6 +1570,23 @@ public class WatchView extends View {
     }
 
     // ------------------------------------------------------------------ PLAYER / AUDIO
+    private boolean playerChromeVisible() {
+        PlaybackState p = activity.playback;
+        return playerControlsVisible || p == null || !p.infoLoaded || p.error;
+    }
+
+    /** Translucent top/bottom scrims keep overlay controls legible on bright video. */
+    private void drawPlayerScrim(Canvas c) {
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setShader(new LinearGradient(0f, 0f, 0f, 120f,
+                new int[]{0xE6000000, 0x00000000}, null, Shader.TileMode.CLAMP));
+        c.drawRect(0f, 0f, 320f, 120f, p);
+        p.setShader(new LinearGradient(0f, 208f, 0f, 360f,
+                new int[]{0x00000000, 0x99000000, 0xF5000000},
+                new float[]{0f, 0.40f, 1f}, Shader.TileMode.CLAMP));
+        c.drawRect(0f, 208f, 320f, 360f, p);
+    }
+
     private void drawPlayer(Canvas c) {
         PlaybackState p = activity.playback;
         if (p == null || p.video == null) {
@@ -1478,59 +1595,59 @@ public class WatchView extends View {
             return;
         }
         Video v = p.video;
-        circleButton(c, 44, TOPBAR_Y, 30, "arrow_back", 26, SURFACE2, TEXT);
-        ArrayList<String> titleLines = wrap(v.title, 15, 650, 150, 2);
-        float blockH = titleLines.size() * 19.5f + 5f + 14.4f;
-        float ty = TOPBAR_Y - blockH / 2f;
-        for (String line : titleLines) {
-            drawText(c, line, 84, ty, 15, 650, TEXT, 0, false);
-            ty += 19.5f;
-        }
-        drawText(c, fit(v.author, 11.5f, 400, 150), 84, ty + 3.5f, 11.5f, 400, TEXT2, 0, false);
-        circleButton(c, 276, TOPBAR_Y, 30, "headphones", 26, PRIMARY_CONTAINER, PRIMARY_HI);
+        boolean chrome = playerChromeVisible();
         // Show the cover underlay only while fetching metadata or after an error.
-        // Once the stream is loaded, keep the video rect plain black: some music /
-        // Topic videos are pillarboxed, and a cover behind the VideoView surface
-        // shows through the side bars as a second, overlapping copy of the cover.
+        // The VideoView sits below this transparent Canvas, so the cover fills the
+        // screen while it is hidden and does not show through a running video.
         if (!p.infoLoaded || p.error) {
-            drawThumb(c, v, 0, 0, 82, 320, 262, 0, false);
+            drawThumb(c, v, 0, 0, 0, 320, 360, 0, false);
         }
         if (p.error) {
-            rr(c, 0, 82, 320, 262, 0, 0xB0000000);
-            drawText(c, I18n.t("播放失败", "Playback failed"), 160, 132, 20, 650, WHITE, 1, false);
-            ArrayList<String> ls = wrap(p.errorMsg == null ? "" : p.errorMsg, 13, 400, 250, 2);
-            float y = 168;
-            for (String line : ls) {
-                drawText(c, line, 160, y, 13, 400, 0xFFE6E8ED, 1, false);
-                y += 21;
-            }
-            drawText(c, I18n.t("轻点画面重试", "Tap the screen to retry"), 160, 222, 12.5f, 650, PRIMARY_HI, 1, false);
+            rr(c, 0, 0, 320, 360, 0, 0xB0000000);
         } else if (!p.infoLoaded) {
-            rr(c, 0, 82, 320, 262, 0, 0x99000000);
-            drawText(c, I18n.t("正在准备播放…", "Preparing playback…"), 160, 160, 16, 500, WHITE, 1, false);
+            rr(c, 0, 0, 320, 360, 0, 0x99000000);
         }
-        long dur = p.durationMs > 0 ? p.durationMs : (v.lengthSeconds > 0 ? v.lengthSeconds * 1000L : 0L);
-        long pos = p.positionMs;
-        float pct = dur > 0 ? (pos / (float) dur) : 0f;
-        drawProgress(c, 16, 304, 272, pct, 3, pct > 0, new float[]{0.32f, 0.72f});
-        drawText(c, Video.formatDuration((int) (pos / 1000L)), 16, 279, 12, 500, TEXT2, 0, false);
-        drawText(c, Video.formatDuration((int) (dur / 1000L)), 304, 279, 12, 500, TEXT2, 2, false);
-        circleButton(c, 84, 325, 29, "replay_10", 25, SURFACE2, TEXT);
-        circleButton(c, 236, 325, 29, "forward_10", 25, SURFACE2, TEXT);
-        String playIcon = p.error ? "refresh" : (p.playing ? "pause" : "play_arrow");
-        circleButton(c, 160, 322, 35, playIcon, 29, PRIMARY, ON_PRIMARY);
+        if (chrome) drawPlayerScrim(c);
+        if (chrome) {
+            circleButton(c, 44, TOPBAR_Y, 33, "arrow_back", 29, SURFACE2, TEXT);
+            ArrayList<String> titleLines = wrap(v.title, 17, 650, 150, 2);
+            float blockH = titleLines.size() * 22f + 5f + 15.5f;
+            float ty = TOPBAR_Y - blockH / 2f;
+            for (String line : titleLines) {
+                drawText(c, line, 84, ty, 17, 650, TEXT, 0, false);
+                ty += 22f;
+            }
+            drawText(c, fit(v.author, 12.5f, 400, 150), 84, ty + 3.5f, 12.5f, 400, TEXT2, 0, false);
+            circleButton(c, 276, TOPBAR_Y, 33, "headphones", 29, PRIMARY_CONTAINER, PRIMARY_HI);
+        }
+        if (p.error) {
+            drawText(c, I18n.t("播放失败", "Playback failed"), 160, 126, 22, 650, WHITE, 1, false);
+            ArrayList<String> ls = wrap(p.errorMsg == null ? "" : p.errorMsg, 14.5f, 400, 260, 2);
+            float y = 166;
+            for (String line : ls) {
+                drawText(c, line, 160, y, 14.5f, 400, 0xFFE6E8ED, 1, false);
+                y += 23;
+            }
+            drawText(c, I18n.t("轻点画面重试", "Tap the screen to retry"), 160, 228, 14, 650, PRIMARY_HI, 1, false);
+        } else if (!p.infoLoaded) {
+            drawText(c, I18n.t("正在准备播放…", "Preparing playback…"), 160, 160, 18, 500, WHITE, 1, false);
+        }
+        if (chrome) {
+            long dur = p.durationMs > 0 ? p.durationMs : (v.lengthSeconds > 0 ? v.lengthSeconds * 1000L : 0L);
+            long pos = p.positionMs;
+            float pct = dur > 0 ? (pos / (float) dur) : 0f;
+            drawProgress(c, 16, 304, 260, pct, 4, pct > 0);
+            drawText(c, Video.formatDuration((int) (pos / 1000L)), 16, 272, 13.5f, 500, TEXT2, 0, false);
+            drawText(c, Video.formatDuration((int) (dur / 1000L)), 304, 272, 13.5f, 500, TEXT2, 2, false);
+            circleButton(c, 76, 317, 33, "replay_10", 28, SURFACE2, TEXT);
+            circleButton(c, 244, 317, 33, "forward_10", 28, SURFACE2, TEXT);
+            String playIcon = p.error ? "refresh" : (p.playing ? "pause" : "play_arrow");
+            circleButton(c, 160, 317, 40, playIcon, 33, PRIMARY, ON_PRIMARY);
+        }
     }
 
     private float lerp(float a, float b, float t) {
         return a + (b - a) * t;
-    }
-
-    private String backgroundListenLabel() {
-        return I18n.t("后台收听 · ", "Background play · ") + (prefs.backgroundPlay() ? I18n.t("已开启", "On") : I18n.t("已关闭", "Off"));
-    }
-
-    private int backgroundListenColor() {
-        return prefs.backgroundPlay() ? 0xFFFFB4A0 : 0xFFC5CBD5;
     }
 
     /** Apple Music-like audio page: normal card with controls, or a big cover with no chrome. */
@@ -1569,9 +1686,6 @@ public class WatchView extends View {
         Video v = p != null ? p.video : null;
         if (v == null) {
             circleButton(c, 44, TOPBAR_Y, 30, "arrow_back", 26, 0x33FFFFFF, WHITE);
-            drawText(c, I18n.t("正在收听", "Now listening"), 84, TOPBAR_Y - 21, 17, 650, TEXT, 0, true, 0, 1f);
-            drawText(c, fit(backgroundListenLabel(), 11, 500, 150), 84, TOPBAR_Y + 5, 11, 500,
-                    backgroundListenColor(), 0, true, 0, 1f);
             circleButton(c, 276, TOPBAR_Y, 30, "more_horiz", 26, 0x33FFFFFF, WHITE);
             drawEmpty(c, I18n.t("还没有正在收听的视频", "No audio playing"), I18n.t("从首页选一个视频，然后点耳机按钮切换到音频模式。", "Pick a video from Home, then tap the headphones button to switch to audio mode."));
             return;
@@ -1589,8 +1703,8 @@ public class WatchView extends View {
             drawThumb(c, v, 0, cl, ct, cr, cb, rad, false);
         }
         // Title and artist move down while the cover grows.
-        float titleY = lerp(230f, 276f, t);
-        float authorY = lerp(252f, 299f, t);
+        float titleY = lerp(212f, 272f, t);
+        float authorY = lerp(246f, 302f, t);
         drawText(c, fit(v.title, 17, 650, 282), 160, titleY, 17, 650, TEXT, 1, true, 0, 1.2f);
         String sub = p.error ? I18n.t("播放失败", "Playback failed") : (p.infoLoading ? I18n.t("正在准备音频…", "Preparing audio…") : v.author);
         drawText(c, fit(sub, 12, 400, 282), 160, authorY, 12, 400, 0xFFD2D7E0, 1, true, 0, 1.2f);
@@ -1598,9 +1712,6 @@ public class WatchView extends View {
         if (t < 0.995f) {
             int save = c.saveLayerAlpha(0f, 0f, 320f, 360f, Math.round(255f * (1f - t)), Canvas.ALL_SAVE_FLAG);
             circleButton(c, 44, TOPBAR_Y, 30, "arrow_back", 26, 0x33FFFFFF, WHITE);
-            drawText(c, I18n.t("正在收听", "Now listening"), 84, TOPBAR_Y - 21, 17, 650, TEXT, 0, true, 0, 1f);
-            drawText(c, fit(backgroundListenLabel(), 11, 500, 150), 84, TOPBAR_Y + 5, 11, 500,
-                    backgroundListenColor(), 0, true, 0, 1f);
             circleButton(c, 276, TOPBAR_Y, 30, "more_horiz", 26, 0x33FFFFFF, WHITE);
 
             long dur = p.durationMs > 0 ? p.durationMs : (v.lengthSeconds > 0 ? v.lengthSeconds * 1000L : 0L);
@@ -1790,59 +1901,126 @@ public class WatchView extends View {
         if (scrollY > maxScroll) scrollY = maxScroll;
     }
 
+    private static class CommentRow {
+        CommentItem item;
+        String key;
+        ArrayList<String> lines;
+        float y;
+        float h;
+    }
+
+    private String commentKey(CommentItem ci) {
+        return (ci.author == null ? "" : ci.author) + "\u0000" + (ci.content == null ? "" : ci.content);
+    }
+
+    /**
+     * One layout used by both drawing and hit-testing. Collapsed rows wrap to
+     * six lines (wrap() adds the ellipsis); tapping a row swaps to the full
+     * wrap in the cached layout, so long comments can be read in place.
+     */
+    private ArrayList<CommentRow> layoutCommentRows() {
+        ArrayList<CommentRow> rows = new ArrayList<>();
+        if (activity.comments == null || activity.comments.isEmpty()) return rows;
+        int count = Math.min(activity.comments.size(), 12);
+        float y = 98f;
+        for (int i = 0; i < count; i++) {
+            CommentItem ci = activity.comments.get(i);
+            String content = ci.content == null ? "" : ci.content.trim();
+            String key = commentKey(ci);
+            boolean expanded = expandedComments.contains(key);
+            ArrayList<String> lines = expanded
+                    ? wrapCached("cmtfull|" + content.hashCode() + "|" + content.length(), content, 21.5f, 600, 280f, 1000)
+                    : wrapCached("cmt3|" + content.hashCode() + "|" + content.length(), content, 21.5f, 600, 280f, 6);
+            CommentRow row = new CommentRow();
+            row.item = ci;
+            row.key = key;
+            row.lines = lines;
+            row.y = y;
+            row.h = 136f + lines.size() * 33f;
+            rows.add(row);
+            y += row.h;
+        }
+        return rows;
+    }
+
     private void drawDetailsComments(Canvas c) {
         if (activity.commentsLoading && (activity.comments == null || activity.comments.isEmpty())) {
-            drawText(c, I18n.t("正在加载评论…", "Loading comments…"), 160, 130, 17, 500, TEXT2, 1, false);
+            drawText(c, I18n.t("正在加载评论…", "Loading comments…"), 160, 152, 20, 500, TEXT2, 1, false);
+            maxScroll = 0;
+            return;
+        }
+        if (activity.commentsUnavailable && (activity.comments == null || activity.comments.isEmpty())) {
+            drawText(c, I18n.t("评论不可用", "Comments unavailable"), 160, 140, 23, 650, TEXT, 1, false);
+            ArrayList<String> lines = wrapCached("cmtunavail|" + I18n.isEnglish(),
+                    I18n.t("该视频已关闭评论，或评论暂时不可用。", "Comments are turned off for this video, or not available right now."),
+                    16.5f, 500, 250f, 3);
+            float ty = 184f;
+            for (String line : lines) {
+                drawText(c, line, 160, ty, 16.5f, 500, TEXT2, 1, false);
+                ty += 22f;
+            }
             maxScroll = 0;
             return;
         }
         if (activity.commentsError != null && (activity.comments == null || activity.comments.isEmpty())) {
-            drawText(c, I18n.t("评论加载失败", "Can't load comments"), 160, 126, 20, 650, TEXT, 1, false);
-            drawText(c, I18n.t("轻点重试", "Tap to retry"), 160, 168, 15, 650, PRIMARY, 1, false);
+            drawText(c, I18n.t("评论加载失败", "Can't load comments"), 160, 142, 23, 650, TEXT, 1, false);
+            drawText(c, I18n.t("轻点重试", "Tap to retry"), 160, 190, 16.5f, 650, PRIMARY, 1, false);
             maxScroll = 0;
             return;
         }
         if (activity.comments == null || activity.comments.isEmpty()) {
-            drawText(c, I18n.t("还没有评论", "No comments yet"), 160, 140, 17, 500, TEXT2, 1, false);
+            drawText(c, I18n.t("还没有评论", "No comments yet"), 160, 166, 21, 550, TEXT2, 1, false);
             maxScroll = 0;
             return;
         }
-        float y = 96f;
-        for (int i = 0; i < activity.comments.size() && i < 12; i++) {
-            CommentItem ci = activity.comments.get(i);
-            ArrayList<String> lines = wrapCached("cmt2|" + ci.content.hashCode() + "|" + ci.content.length(),
-                    ci.content, 17, 400, 232, 6);
-            float rowH = 98f + lines.size() * 30f;
-            if (y + rowH < scrollY + 94 - 20 || y > scrollY + 380) {
-                y += rowH;
-                continue;
-            }
+        /*
+         * Big, phone-style comment layout on the 320px Canvas:
+         *   avatar + author/time, then a full-width large body, a reaction row
+         *   and a hairline divider. The old layout pinned the body to the right
+         *   of the avatar at 17px, which was too small to read on a watch.
+         */
+        ArrayList<CommentRow> rows = layoutCommentRows();
+        final int count = rows.size();
+        for (int i = 0; i < count; i++) {
+            CommentRow row = rows.get(i);
+            float y = row.y;
+            if (y + row.h < scrollY + 96f - 24f || y > scrollY + 380f) continue;
+            CommentItem ci = row.item;
+            ArrayList<String> lines = row.lines;
             Bitmap av = null;
             if (ci.avatarUrl != null && ci.avatarUrl.length() > 0) {
                 av = images.getCached(ci.avatarUrl);
                 if (av == null) images.load(ci.avatarUrl, redraw);
             }
             if (av != null) {
-                drawCircleBitmap(c, av, 36, y + 28, 22);
+                drawCircleBitmap(c, av, 44, y + 30, 29);
             } else {
-                circle(c, 36, y + 28, 22, 0xFF243750);
-                String ini = ci.author.length() > 0 ? ci.author.substring(0, 1) : "?";
-                drawText(c, ini, 36, y + 16, 14, 600, BLUE, 1, false);
+                circle(c, 44, y + 30, 29, 0xFF243750);
+                String name = ci.author == null ? "" : ci.author.trim();
+                if (name.startsWith("@")) name = name.substring(1);
+                String ini = name.length() > 0 ? name.substring(0, 1).toUpperCase(Locale.getDefault()) : "?";
+                drawText(c, ini, 44, textCenterTop(y + 30f, 23f), 23, 650, BLUE, 1, false);
             }
-            String authorFit = fit(ci.author, 16, 600, 232);
-            drawText(c, authorFit, 68, y, 16, 600, TEXT, 0, false);
-            drawText(c, ci.publishedText == null ? "" : ci.publishedText, 68, y + 24, 12, 400, TEXT3, 0, false);
-            float ly = y + 48;
+            String author = ci.author == null ? "" : ci.author.trim();
+            if (author.length() == 0) author = "?";
+            drawText(c, fit(author, 21, 650, 214), 86, textCenterTop(y + 18f, 21f), 21, 650, TEXT, 0, false);
+            String meta = ci.publishedText == null ? "" : ci.publishedText.trim();
+            if (meta.length() > 0) {
+                drawText(c, fit(meta, 14, 450, 214), 86, textCenterTop(y + 46f, 14f), 14, 450, TEXT2, 0, false);
+            }
+            float ly = y + 70f;
             for (String line : lines) {
-                drawText(c, line, 68, ly, 17, 400, 0xFFDDE0E6, 0, false);
-                ly += 30f;
+                drawText(c, line, 20, ly, 21.5f, 600, TEXT, 0, false);
+                ly += 33f;
             }
-            icon(c, "thumb_up", 78, ly + 14, 18, TEXT3);
-            drawText(c, String.valueOf(ci.likeCount), 92, ly + 6, 13.5f, 500, TEXT3, 0, false);
-            drawText(c, I18n.t("回复", "Reply"), 140, ly + 6, 13.5f, 500, TEXT3, 0, false);
-            y = ly + 50f;
+            float actionY = ly + 20f;
+            icon(c, "thumb_up", 36, actionY, 24, TEXT3);
+            drawText(c, formatViews(ci.likeCount), 54, textCenterTop(actionY, 17f), 17, 550, TEXT2, 0, false);
+            float dividerY = actionY + 28f;
+            if (i < count - 1) hairline(c, 20f, dividerY, 300f, 30);
         }
-        maxScroll = Math.max(0, (int) y - 360 + 16);
+        CommentRow last = rows.get(count - 1);
+        maxScroll = Math.max(0, (int) (last.y + last.h) - 360 + 16);
         if (scrollY > maxScroll) scrollY = maxScroll;
     }
 
@@ -2024,21 +2202,99 @@ public class WatchView extends View {
         }
     }
 
+    private static final int SET_NONE = 0;
+    private static final int SET_QUALITY = 1;
+    private static final int SET_LANGUAGE = 2;
+    private static final int SET_FONT = 3;
+    private static final int SET_WIFI = 4;
+    private static final int SET_BACKGROUND = 5;
+    private static final int SET_AUTOPLAY = 6;
+
+    private static class SettingCard {
+        final String label;
+        final String value;
+        final String sub;
+        final boolean chevron;
+        final int action;
+        float y;
+        float h;
+
+        SettingCard(String label, String value, String sub, boolean chevron, int action) {
+            this.label = label;
+            this.value = value;
+            this.sub = sub;
+            this.chevron = chevron;
+            this.action = action;
+        }
+    }
+
+    /** Read the installed versionName so the Settings card never goes stale. */
+    private String appVersionName() {
+        if (cachedAppVersion == null) {
+            cachedAppVersion = "0.6.1";
+            try {
+                String v = activity.getPackageManager()
+                        .getPackageInfo(activity.getPackageName(), 0).versionName;
+                if (v != null && v.length() > 0) cachedAppVersion = v;
+            } catch (Throwable ignored) {
+            }
+        }
+        return cachedAppVersion;
+    }
+
+    /**
+     * Single source of truth for settings cards. Drawing and hit-testing both
+     * walk this list, so adding/reordering cards cannot leave tap targets stale.
+     */
+    private ArrayList<SettingCard> buildSettingCards() {
+        ArrayList<SettingCard> cards = new ArrayList<>();
+        cards.add(new SettingCard(I18n.t("默认画质", "Video quality"), prefs.qualityLabel(), null, true, SET_QUALITY));
+        cards.add(new SettingCard(I18n.t("语言", "Language"), I18n.isEnglish() ? "English" : I18n.t("中文", "Chinese"), null, false, SET_LANGUAGE));
+        cards.add(new SettingCard(I18n.t("字体", "Font"),
+                useSystemFont ? I18n.t("系统", "System") : I18n.t("默认", "Default"),
+                I18n.t("默认内置 Google Sans + Noto Sans SC；系统跟随手表。", "Default: bundled Google Sans + Noto Sans SC. System follows the watch."), false, SET_FONT));
+        cards.add(new SettingCard(I18n.t("仅 Wi-Fi 播放", "Wi-Fi only"), prefs.wifiOnly() ? I18n.t("开", "On") : I18n.t("关", "Off"),
+                I18n.t("使用移动网络时禁止开始播放。", "Block playback on mobile data."), false, SET_WIFI));
+        cards.add(new SettingCard(I18n.t("后台收听", "Background play"), prefs.backgroundPlay() ? I18n.t("开", "On") : I18n.t("关", "Off"),
+                I18n.t("离开应用或息屏后继续播放声音。\n会更耗电。", "Keep audio playing after you leave or the screen is off.\nUses more battery."), false, SET_BACKGROUND));
+        cards.add(new SettingCard(I18n.t("自动连播", "Autoplay"), prefs.autoPlay() ? I18n.t("开", "On") : I18n.t("关", "Off"), null, false, SET_AUTOPLAY));
+        cards.add(new SettingCard(I18n.t("版本", "Version"), appVersionName(), null, false, SET_NONE));
+        return cards;
+    }
+
+    /**
+     * Height = header row + wrapped subtitle lines. Computed with the exact
+     * same wrap() call as drawSettingCard(), so translated labels and the
+     * wider system font can never push a subtitle outside its card.
+     */
+    private void layoutSettingCards(ArrayList<SettingCard> cards) {
+        float y = 84f;
+        for (SettingCard card : cards) {
+            card.y = y;
+            if (card.sub == null) {
+                card.h = 80f;
+            } else {
+                int lines = wrap(card.sub, 14, 400, 246, 3).size();
+                if (lines < 1) lines = 1;
+                card.h = 94f + (lines - 1) * 24f;
+            }
+            y += card.h + 10f;
+        }
+    }
+
     private void drawSettings(Canvas c) {
         circleButton(c, 44, TOPBAR_Y, 30, "arrow_back", 26, SURFACE2, TEXT);
         drawText(c, I18n.t("设置", "Settings"), 304, TOPBAR_Y - 17, 24, 700, TEXT, 2, false);
         c.save();
         c.clipRect(0, CONTENT_TOP, 320, 360);
         c.translate(0, -scrollY);
-        drawSettingCard(c, 84, 80, I18n.t("默认画质", "Video quality"), prefs.qualityLabel(), null, true);
-        drawSettingCard(c, 174, 80, I18n.t("语言", "Language"), I18n.isEnglish() ? "English" : I18n.t("中文", "Chinese"), null, false);
-        drawSettingCard(c, 264, 94, I18n.t("仅 Wi-Fi 播放", "Wi-Fi only"), prefs.wifiOnly() ? I18n.t("开", "On") : I18n.t("关", "Off"),
-                I18n.t("使用移动网络时禁止开始播放。", "Block playback on mobile data."), false);
-        drawSettingCard(c, 368, 140, I18n.t("后台收听", "Background play"), prefs.backgroundPlay() ? I18n.t("开", "On") : I18n.t("关", "Off"),
-                I18n.t("离开应用或息屏后继续播放声音。\n会更耗电。", "Keep audio playing after you leave or the screen is off.\nUses more battery."), false);
-        drawSettingCard(c, 518, 80, I18n.t("自动连播", "Autoplay"), prefs.autoPlay() ? I18n.t("开", "On") : I18n.t("关", "Off"), null, false);
-        drawSettingCard(c, 608, 80, I18n.t("版本", "Version"), "0.6.0", null, false);
-        maxScroll = Math.max(0, 608 + 80 - 360 + 16);
+        ArrayList<SettingCard> cards = buildSettingCards();
+        layoutSettingCards(cards);
+        for (SettingCard card : cards) {
+            drawSettingCard(c, card.y, card.h, card.label, card.value, card.sub, card.chevron);
+        }
+        SettingCard last = cards.get(cards.size() - 1);
+        maxScroll = Math.max(0, (int) (last.y + last.h) - 360 + 16);
         if (scrollY > maxScroll) scrollY = maxScroll;
         c.restore();
     }
@@ -2101,7 +2357,9 @@ public class WatchView extends View {
         super.onDraw(canvas);
         canvas.save();
         canvas.scale(getWidth() / 320f, getHeight() / 360f);
-        canvas.drawColor(BG);
+        // In the player, the real VideoView sits below this view so the
+        // controls can be drawn over it; keep the canvas transparent there.
+        if (screen != SC_PLAYER) canvas.drawColor(BG);
         if (transitionBitmap != null && transitionT < 1f) {
             // New page slides in from the travel direction while the old page
             // drifts out with parallax — the standard Android push/pop motion.
@@ -2121,7 +2379,7 @@ public class WatchView extends View {
     }
 
     private void drawScreen(Canvas canvas) {
-        canvas.drawColor(BG);
+        if (screen != SC_PLAYER || renderingSnapshot) canvas.drawColor(BG);
         switch (screen) {
             case SC_HOME: drawHome(canvas); break;
             case SC_BROWSE: drawBrowse(canvas); break;
@@ -2414,24 +2672,45 @@ public class WatchView extends View {
     }
 
     private void tapPlayer(float x, float y) {
-        if (inCircle(x, y, 44, TOPBAR_Y, 38)) { activity.leavePlayer(); return; }
-        if (inCircle(x, y, 276, TOPBAR_Y, 38)) { activity.toggleAudioMode(); return; }
-        if (inRect(x, y, 84, 10, 240, 82)) { activity.openDetails(); return; }
-        if (inRect(x, y, 0, 82, 320, 262)) {
-            if (activity.playback != null && activity.playback.error) activity.togglePlayPause();
-            else if (activity.playback != null && activity.playback.infoLoaded) activity.togglePlayPause();
-            return;
-        }
-        if (inRect(x, y, 0, 262, 320, 300)) {
-            PlaybackState p = activity.playback;
-            if (p != null && p.infoLoaded && p.durationMs > 0) {
-                activity.seekTo((long) ((x - 16) / 288f * p.durationMs));
+        PlaybackState p = activity.playback;
+        boolean ready = p != null && p.infoLoaded && !p.error;
+        if (!ready) {
+            // Keep the chrome usable while loading or after an error.
+            if (inCircle(x, y, 44, TOPBAR_Y, 38)) { activity.leavePlayer(); return; }
+            if (inCircle(x, y, 276, TOPBAR_Y, 38)) { activity.toggleAudioMode(); return; }
+            if (p != null && p.infoLoaded && inRect(x, y, 84, 10, 240, 82)) { activity.openDetails(); return; }
+            if (p != null && p.error) {
+                playerControlsVisible = true;
+                schedulePlayerChromeHide();
+                activity.togglePlayPause();
             }
             return;
         }
-        if (inCircle(x, y, 84, 325, 38)) { activity.seekBy(-10000); return; }
-        if (inCircle(x, y, 236, 325, 38)) { activity.seekBy(10000); return; }
-        if (inCircle(x, y, 160, 322, 44)) { activity.togglePlayPause(); return; }
+        if (!playerControlsVisible) {
+            // First tap in fullscreen brings back the overlaid controls.
+            playerControlsVisible = true;
+            schedulePlayerChromeHide();
+            invalidate();
+            return;
+        }
+        if (inCircle(x, y, 44, TOPBAR_Y, 38)) { activity.leavePlayer(); return; }
+        if (inCircle(x, y, 276, TOPBAR_Y, 38)) { activity.toggleAudioMode(); return; }
+        if (inRect(x, y, 84, 10, 240, 82)) { activity.openDetails(); return; }
+        if (inCircle(x, y, 76, 317, 39)) { activity.seekBy(-10000); schedulePlayerChromeHide(); return; }
+        if (inCircle(x, y, 244, 317, 39)) { activity.seekBy(10000); schedulePlayerChromeHide(); return; }
+        if (inCircle(x, y, 160, 317, 47)) { activity.togglePlayPause(); schedulePlayerChromeHide(); return; }
+        if (inRect(x, y, 0, 250, 320, 288)) {
+            if (p.durationMs > 0) {
+                activity.seekTo((long) ((x - 16) / 288f * p.durationMs));
+            }
+            schedulePlayerChromeHide();
+            return;
+        }
+        // Tapping the video (outside controls) enters fullscreen; the controls
+        // and their scrims disappear and only the video remains.
+        playerControlsVisible = false;
+        cancelPlayerChromeHide();
+        invalidate();
     }
 
     private void tapAudio(float x, float y) {
@@ -2445,7 +2724,6 @@ public class WatchView extends View {
         }
         if (inCircle(x, y, 44, TOPBAR_Y, 38)) { activity.leaveAudioToPlayer(); return; }
         if (inCircle(x, y, 276, TOPBAR_Y, 38)) { activity.openDetails(); return; }
-        if (inRect(x, y, 84, 36, 242, 60)) { activity.toggleBackgroundListen(); invalidate(); return; }
         if (v != null && inRect(x, y, AUD_COVER_L, AUD_COVER_T, AUD_COVER_R, AUD_COVER_B)) {
             toggleAudioExpand();
             return;
@@ -2493,11 +2771,19 @@ public class WatchView extends View {
                 }
             }
         } else if (detailsPage == 1) {
-            if (activity.commentsError != null
+            if (activity.commentsError != null && !activity.commentsUnavailable
                 && (activity.comments == null || activity.comments.isEmpty())
                 && inRect(x, y, 40, 100, 280, 330)) {
                 activity.retryComments();
                 return;
+            }
+            ArrayList<CommentRow> rows = layoutCommentRows();
+            for (CommentRow row : rows) {
+                if (ly >= row.y && ly < row.y + row.h) {
+                    if (!expandedComments.remove(row.key)) expandedComments.add(row.key);
+                    invalidate();
+                    return;
+                }
             }
         } else if (detailsPage == 2) {
             if (ly >= 96f) {
@@ -2518,11 +2804,20 @@ public class WatchView extends View {
     private void tapSettings(float x, float y) {
         if (inCircle(x, y, 44, TOPBAR_Y, 38)) { setScreenBack(SC_BROWSE); return; }
         float ly = y + scrollY;
-        if (ly >= 84 && ly < 164) { setScreen(SC_QUALITY); return; }
-        if (ly >= 174 && ly < 254) { activity.toggleLanguage(); return; }
-        if (ly >= 264 && ly < 358) { prefs.setWifiOnly(!prefs.wifiOnly()); invalidate(); return; }
-        if (ly >= 368 && ly < 508) { activity.toggleBackgroundListen(); return; }
-        if (ly >= 518 && ly < 598) { prefs.setAutoPlay(!prefs.autoPlay()); invalidate(); return; }
+        ArrayList<SettingCard> cards = buildSettingCards();
+        layoutSettingCards(cards);
+        for (SettingCard card : cards) {
+            if (ly < card.y || ly >= card.y + card.h) continue;
+            switch (card.action) {
+                case SET_QUALITY: setScreen(SC_QUALITY); return;
+                case SET_LANGUAGE: activity.toggleLanguage(); return;
+                case SET_FONT: activity.toggleFont(); return;
+                case SET_WIFI: prefs.setWifiOnly(!prefs.wifiOnly()); invalidate(); return;
+                case SET_BACKGROUND: activity.toggleBackgroundListen(); return;
+                case SET_AUTOPLAY: prefs.setAutoPlay(!prefs.autoPlay()); invalidate(); return;
+                default: return;
+            }
+        }
     }
 
     private void tapLogin(float x, float y) {

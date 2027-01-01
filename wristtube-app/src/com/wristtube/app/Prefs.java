@@ -231,6 +231,15 @@ public class Prefs {
         sp.edit().putBoolean("english_ui", v).apply();
     }
 
+    /** false = bundled app font (Google Sans for Latin), true = watch system font. */
+    public boolean systemFont() {
+        return sp.getBoolean("system_font", false);
+    }
+
+    public void setSystemFont(boolean v) {
+        sp.edit().putBoolean("system_font", v).apply();
+    }
+
     public void setQuality(int v) {
         sp.edit().putInt("quality", v).apply();
     }
